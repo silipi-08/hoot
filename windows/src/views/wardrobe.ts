@@ -6,7 +6,7 @@ import { h } from "./dom";
 import { State } from "../core/state";
 import { drawWardrobeIcon } from "../mochi/outfits";
 import {
-  OUTFIT_KEYS, OUTFIT_SELECTIONS, WARDROBE_STRINGS, parseOutfit, resolveOutfit, seasonalOutfit,
+  OUTFIT_KEYS, OUTFIT_SELECTIONS, WARDROBE_STRINGS, pillOutfit, resolveOutfit, seasonalOutfit,
   wardrobeHeader, type Outfit, type OutfitSelection,
 } from "../mochi/wardrobe";
 import type { ViewActions, ViewHost } from "./views";
@@ -38,8 +38,16 @@ export function buildWardrobe(actions: ViewActions): ViewHost {
   let drawnDpr = 0;
   const items = new Map<OutfitSelection, { button: HTMLButtonElement; canvas: HTMLCanvasElement }>();
 
+  // Local change: the wardrobe dresses the focused pill's Mochi, named in the title.
+  const title = el.querySelector(".wardrobe-title") as HTMLElement;
+  const current = (): OutfitSelection => {
+    const pill = State.focusId ?? State.mainPillId;
+    return pillOutfit(State.settings, pill, State.mainPillId);
+  };
   const updateNote = () => {
-    note.textContent = wardrobeHeader(hovered, parseOutfit(State.settings.mochiOutfit), new Date());
+    note.textContent = wardrobeHeader(hovered, current(), new Date());
+    const name = State.focusTask?.name;
+    title.textContent = name ? `${WARDROBE_STRINGS.title} · ${name}` : WARDROBE_STRINGS.title;
   };
 
   for (const sel of OUTFIT_SELECTIONS) {
@@ -92,8 +100,8 @@ export function buildWardrobe(actions: ViewActions): ViewHost {
       drawIcons();
       // The island drops the preview when the view closes: so does the hover.
       if (State.wardrobePreview == null) hovered = null;
-      const current = parseOutfit(State.settings.mochiOutfit);
-      for (const [sel, { button }] of items) button.classList.toggle("on", sel === current);
+      const now = current();
+      for (const [sel, { button }] of items) button.classList.toggle("on", sel === now);
       updateNote();
     },
   };

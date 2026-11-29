@@ -248,7 +248,27 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     MailChat.on = !MailChat.on;
     mailBtn.classList.toggle("on", MailChat.on);
   });
-  const modelRow = h("div", { class: "model-row" }, modelBtn);
+  // Local change: the saved Claude Code chats (chat_sessions.rs), to read one again and continue it.
+  const historyBtn = h("button", { class: "mail-toggle history-toggle", title: tl("History") },
+    h("span", { text: "🕘" }), h("span", { text: tl("History") }));
+  const historyList = h("div", { class: "picker-list" });
+  const historyEl = h("div", { class: "picker history" }, historyList);
+  // Local change: a new chat without Ctrl+K. Shown once the chat has a message.
+  const newChatBtn = h("button", { class: "mail-toggle new-chat", title: tl("Start a new chat") },
+    h("span", { text: "＋" }));
+  newChatBtn.addEventListener("click", () => {
+    // Not while an answer is on its way: it would land in the new chat (as Ctrl+K).
+    if (sending) return;
+    State.chatHistory = [];
+    State.droppedFile = null;
+    State.promptContext = null;
+    void Bridge.chatReset();
+    Sound.play("blip");
+    closeHistory();
+    State.notify();
+    input.focus();
+  });
+  const modelRow = h("div", { class: "model-row" }, newChatBtn, historyBtn, modelBtn);
   if (HOST_OS === "windows") modelRow.prepend(mailBtn);
 
   const body = h("div", { class: "chat-body" });
@@ -256,7 +276,72 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     body.classList.toggle("picking", picker.isOpen);
     drawModelButton();
   });
-  body.append(chipRow, log, picker.el, modelRow, bar);
+  body.append(chipRow, log, picker.el, historyEl, modelRow, bar);
+
+  function closeHistory() {
+    body.classList.remove("history-open");
+    historyBtn.classList.remove("on");
+    onHeightChange();
+  }
+
+  async function openHistory() {
+    if (picker.isOpen) picker.close();
+    body.classList.add("history-open");
+    historyBtn.classList.add("on");
+    clear(historyList);
+    historyList.append(h("div", { class: "picker-status", text: tl("Loading…") }));
+    onHeightChange();
+    let sessions: Awaited<ReturnType<typeof Bridge.chatSessions>> = [];
+    try {
+      sessions = await Bridge.chatSessions();
+    } catch (err) {
+      clear(historyList);
+      historyList.append(h("div", { class: "picker-status", text: String(err).replace(/^Error:\s*/, "") }));
+      return;
+    }
+    clear(historyList);
+    if (sessions.length === 0) {
+      historyList.append(h("div", { class: "picker-status", text: tl("Nothing here") }));
+      return;
+    }
+    for (const s of sessions) {
+      const when = new Date(s.updated * 1000).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+      // Where it was started: the desktop app, a terminal or this chat.
+      const icon = s.source === "desktop" ? "🖥" : s.source === "terminal" ? "⌨" : "🫧";
+      const row = h(
+        "button",
+        { class: "picker-model", title: s.title },
+        h("span", { text: icon }),
+        h("span", { class: "picker-model-name", text: s.title || s.id }),
+        h("span", { class: "picker-status", text: when }),
+      );
+      row.addEventListener("click", () => void openSession(s.id, s.source !== "coucou"));
+      historyList.append(row);
+    }
+  }
+
+  async function openSession(id: string, fork: boolean) {
+    if (sending) return;
+    try {
+      const turns = await Bridge.chatOpenSession(id, fork);
+      State.chatHistory = turns.map((m) => ({ id: nextId++, role: m.role, content: m.content }));
+      State.droppedFile = null;
+      State.promptContext = null;
+      Sound.play("blip");
+      closeHistory();
+      State.notify();
+      input.focus();
+    } catch (err) {
+      clear(historyList);
+      historyList.append(h("div", { class: "picker-status", text: String(err).replace(/^Error:\s*/, "") }));
+    }
+  }
+
+  historyBtn.addEventListener("click", () => {
+    if (sending) return;
+    if (body.classList.contains("history-open")) closeHistory();
+    else void openHistory();
+  });
   void loadSubscriptions().then(() => drawModelButton());
 
   const el = h("div", { class: "view" }, h("div", { class: "card wash chat-card" }, body));
@@ -373,9 +458,11 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
 
       // Leaving the chat folds the picker away.
       if (State.view !== "prompt" && picker.isOpen) picker.close();
+      if (State.view !== "prompt" && body.classList.contains("history-open")) closeHistory();
       drawModelButton();
 
       input.placeholder = t(State.chatHistory.length === 0 ? STRINGS.placeholderFirst : STRINGS.placeholderNext);
+      newChatBtn.style.display = State.chatHistory.length === 0 ? "none" : "";
       input.disabled = sending;
     },
     focus() {

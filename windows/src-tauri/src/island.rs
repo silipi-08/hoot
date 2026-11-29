@@ -466,6 +466,8 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
             let _ = win.set_position(PhysicalPosition::new(x, y));
         }
     }
+    // Local change: the acrylic backdrop follows the window (island_look.rs).
+    crate::island_look::window_moved(&win, collapsed.map(clamp_collapsed));
 }
 
 /// A closed island never grows past the panel, and never shrinks below one

@@ -407,9 +407,10 @@ pub fn this_install() -> InstallKind {
     }
 }
 
-fn can_install(latest: Option<&Release>) -> bool {
-    let kind = this_install();
-    latest.is_some_and(|r| pick_asset(r, kind).is_some())
+// Local audited build: never installs the upstream installer (it would undo the local
+// fixes). The card offers the release page instead; updates are reviewed and rebuilt by hand.
+fn can_install(_latest: Option<&Release>) -> bool {
+    false
 }
 
 pub fn status() -> Status {
@@ -599,6 +600,9 @@ fn remove_old_downloads() {
 
 /// "Update now": downloads, checks and runs the installer, then quits.
 pub fn install(app: &AppHandle) {
+    if !can_install(None) {
+        return;
+    }
     let kind = this_install();
     let release = {
         let mut s = state();

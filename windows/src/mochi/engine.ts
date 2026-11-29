@@ -7,7 +7,7 @@
 import { Ease, lerp, type EaseFn } from "../core/anim";
 import { Sound } from "../core/sound";
 import type { BotEmoteName, BotStateName } from "../core/layout";
-import { PUMPKIN_BODY, drawOutfitBehind, drawOutfitFront, makeHead } from "./outfits";
+import { PUMPKIN_BODY, drawOutfitBehind, drawOutfitFront, drawOutfitUnderEyes, drawOwlBase, makeHead } from "./outfits";
 import type { Outfit } from "./wardrobe";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -196,6 +196,8 @@ export function danceTransform(seconds: number, level: number, R: number) {
 
 export class BotEngine {
   isMini = false;
+  /** Local change: drawn as Hoot the owl under any outfit, every pill's in its own colour. */
+  baseOwl = true;
   /** Solid body colour for mini bots / integration pills (null = Mochi gradient). */
   bodyColor: RGB | null = null;
   /**
@@ -209,7 +211,7 @@ export class BotEngine {
   sx = 1; sy = 1; oy = 0; ox = 0;
   tint = 0; morph = 0; hands = 0; blush = 0; es = 1; badgeS = 0;
 
-  // Outfit (the main Mochi only — minis never wear one). `outfit` is what is
+  // Outfit (local change: minis wear their pill's too). `outfit` is what is
   // drawn; it changes only once the previous one has left.
   outfit: Outfit = "none";
   /** 0 = gone, 1 = fully on. */
@@ -558,7 +560,7 @@ export class BotEngine {
 
   /** Wearing something visible: the body then turns as one piece when it rolls. */
   private get rigidRoll(): boolean {
-    return !this.isMini && this.outfit !== "none" && this.outfitPresence > 0.05;
+    return this.outfit !== "none" && this.outfitPresence > 0.05;
   }
 
   /** True while anything is still moving — lets the island stop its RAF loop. */
@@ -817,10 +819,14 @@ export class BotEngine {
     if (this.tilt !== 0) x.rotate(this.tilt);
     x.scale(this.sx, this.sy);
 
-    const dressed = !this.isMini && this.outfit !== "none";
-    const head = dressed ? makeHead(R, this.yaw, this.pitch, this.physDx, this.physDy) : null;
+    // Local change: minis wear their pill's outfit too (mochi/minibots.ts), and
+    // Hoot is an owl under it (baseOwl), until he turns into the mailbox.
+    const dressed = this.outfit !== "none";
+    const owl = this.baseOwl && this.morph < 0.3;
+    const head = dressed || owl ? makeHead(R, this.yaw, this.pitch, this.physDx, this.physDy) : null;
     const outfitState = { presence: this.outfitPresence, morph: this.morph };
-    if (head) drawOutfitBehind(x, this.outfit, head, outfitState);
+    if (head && owl) drawOwlBase(x, head, "behind", this.outfit);
+    if (head && dressed) drawOutfitBehind(x, this.outfit, head, outfitState);
 
     const body = this.bodyPath(rx, ry, R);
     this.drawBody(x, body, R, rx, ry);
@@ -839,10 +845,14 @@ export class BotEngine {
       x.restore();
     }
 
+    // Local change: animal outfits mark the face under the eyes (mochi/outfits.ts).
+    if (head && owl) drawOwlBase(x, head, "under", this.outfit);
+    if (head && dressed) drawOutfitUnderEyes(x, this.outfit, head, outfitState);
     this.drawEyes(x, body, R, rx, ry);
     if (this.morph > 0.05) this.drawMouth(x, body, R);
 
-    if (head) drawOutfitFront(x, this.outfit, head, outfitState);
+    if (head && owl) drawOwlBase(x, head, "front", this.outfit);
+    if (head && dressed) drawOutfitFront(x, this.outfit, head, outfitState);
 
     x.restore();
     x.restore();
@@ -883,7 +893,7 @@ export class BotEngine {
 
   /** How much of the pumpkin's orange shows on the body (it comes and goes with the outfit). */
   private get pumpkinAlpha(): number {
-    if (this.isMini || this.outfit !== "pumpkin") return 0;
+    if (this.outfit !== "pumpkin") return 0;
     return Math.min(1, this.outfitPresence * 2.5) * (1 - this.morph);
   }
 

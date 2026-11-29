@@ -126,7 +126,29 @@ export function applyDocumentLanguage() {
   if (root.dataset) root.dataset.dir = isRtl() ? "rtl" : "ltr";
 }
 
+/**
+ * Local change: the app and its mascot are called Hoot on screen. Its files,
+ * settings, install and the "OK Coucou" wake word keep the old name, so only
+ * the shown text changes. Turkish suffixes follow the new word's last sound
+ * (Coucou'yu → Hoot'u). Applied to a string before its variables go in, so a
+ * folder or a window called Coucou is shown as it is.
+ */
+const RENAMES: [RegExp, string][] = [
+  [/(?<!OK )(?:Coucou'nun|Mochi'nin)/g, "Hoot'un"],
+  [/(?<!OK )(?:Coucou'yu|Mochi'yi)/g, "Hoot'u"],
+  [/(?<!OK )(?:Coucou'ya|Mochi'ye)/g, "Hoot'a"],
+  [/(?<!OK )(?:Coucou'dan|Mochi'den)/g, "Hoot'tan"],
+  [/(?<!OK )(?:Coucou'da|Mochi'de)/g, "Hoot'ta"],
+  [/(?<!OK )\bCoucou\b|\bMochi\b/g, "Hoot"],
+];
+
+export function brand(text: string): string {
+  if (!text.includes("Coucou") && !text.includes("Mochi")) return text;
+  return RENAMES.reduce((s, [from, to]) => s.replace(from, to), text);
+}
+
 function interpolate(text: string, vars?: Vars): string {
+  text = brand(text);
   if (!vars) return text;
   return text.replace(/\{(\w+)\}/g, (m, name: string) => (name in vars ? String(vars[name]) : m));
 }

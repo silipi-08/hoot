@@ -229,6 +229,10 @@ export const Bridge = {
   setIslandRect: (x: number, y: number, width: number, height: number) =>
     call<void>("set_island_rect", { x, y, width, height }),
 
+  /** Local change: the Windows accent colour ("#RRGGBB"), and acrylic behind the island. */
+  systemAccent: () => call<string | null>("system_accent"),
+  setIslandAcrylic: (on: boolean, tint: string) => call<void>("set_island_acrylic", { on, tint }),
+
   /** Give the window keyboard focus (chat field) and take it away again. */
   focusWindow: (focused: boolean) => call<void>("focus_window", { focused }),
 
@@ -400,6 +404,14 @@ export const Bridge = {
   chatSend: (query: string, context: ChatContext | null, mail = false) =>
     callOrThrow<{ text: string }>("chat_send", { query, context, mail }),
   chatReset: () => call<void>("chat_reset"),
+  /** The chat folder's saved Claude Code sessions, newest first (local change). */
+  chatSessions: () =>
+    callOrThrow<{ id: string; title: string; updated: number; source: "desktop" | "terminal" | "coucou" }[]>(
+      "chat_sessions",
+    ),
+  /** Opens a saved session in the chat and returns its turns; `fork` continues it in a copy. */
+  chatOpenSession: (id: string, fork: boolean) =>
+    callOrThrow<{ role: "user" | "assistant"; content: string }[]>("chat_open_session", { id, fork }),
   /**
    * The models a provider offers, for the picker in the chat view. Rust asks
    * the provider only when it has a key (or a server address).

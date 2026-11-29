@@ -9,6 +9,8 @@ import { N_, labels, t } from "../i18n/i18n";
 export const OUTFIT_SELECTIONS = [
   "auto", "none", "partyHat", "beanie", "crown", "sunglasses", "roundGlasses",
   "bow", "scarf", "witchHat", "pumpkin", "santaHat", "bunnyEars",
+  // Local change: animals, which change the face too (mochi/outfits.ts).
+  "owl", "cat", "fox", "panda", "bear",
 ] as const;
 
 /** What can be stored in the preferences. The raw values are the Mac's, keep them stable. */
@@ -36,6 +38,11 @@ export const OUTFIT_KEYS: Record<OutfitSelection, string> = {
   pumpkin: N_("Pumpkin"),
   santaHat: N_("Santa hat"),
   bunnyEars: N_("Bunny ears"),
+  owl: N_("Owl"),
+  cat: N_("Cat"),
+  fox: N_("Fox"),
+  panda: N_("Panda"),
+  bear: N_("Bear"),
 };
 
 /** In the current language: every read goes through `t()`. */
@@ -59,6 +66,19 @@ const SELECTION_SET: ReadonlySet<string> = new Set(OUTFIT_SELECTIONS);
  */
 export function parseOutfit(raw: unknown): OutfitSelection {
   return typeof raw === "string" && SELECTION_SET.has(raw) ? (raw as OutfitSelection) : DEFAULT_OUTFIT;
+}
+
+/**
+ * Local change: what pill `pillId`'s Mochi wears. The main pill keeps the
+ * `mochiOutfit` preference; any other wears its own from `pillOutfits`, none by default.
+ */
+export function pillOutfit(
+  settings: { mochiOutfit: string; pillOutfits?: Record<string, string> },
+  pillId: string,
+  mainPillId: string,
+): OutfitSelection {
+  if (pillId === mainPillId) return parseOutfit(settings.mochiOutfit);
+  return parseOutfit(settings.pillOutfits?.[pillId] ?? "none");
 }
 
 /** Easter Sunday of `year` (Meeus/Jones/Butcher), as [month 1–12, day]. */

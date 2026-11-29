@@ -191,7 +191,7 @@ export function renderShareImage(s: WeeklySummary, hideProjects: boolean): HTMLC
   x.fillStyle = INK;
   x.textAlign = "center";
   font(x, 900, 52);
-  x.fillText("Coucou", cx, y);
+  x.fillText("Hoot", cx, y);
   y += 62 + 6;
 
   x.fillStyle = DIM;

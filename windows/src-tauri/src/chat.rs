@@ -59,6 +59,10 @@ struct Conversation {
     native: Vec<Value>,
     /// `{"role", "content": text}` turns, the same whoever answered.
     plain: Vec<Value>,
+    /// The saved Claude Code session this conversation continues (claude_code::chat_dir).
+    claude_session: Option<String>,
+    /// `claude_session` was started elsewhere: the next turn continues it in a copy.
+    fork_session: bool,
 }
 
 /// What a provider needs to build one turn.
@@ -69,6 +73,10 @@ pub struct Turn {
     pub first: bool,
     /// The earlier turns, in this provider's format.
     pub history: Vec<Value>,
+    /// The saved Claude Code session to resume, which already holds the history.
+    pub claude_session: Option<String>,
+    /// Continue `claude_session` in a copy (it was started elsewhere).
+    pub fork_session: bool,
 }
 
 impl Chat {
@@ -85,12 +93,41 @@ impl Chat {
         if c.owner.as_deref() != Some(provider) {
             c.native = c.plain.clone();
             c.owner = Some(provider.to_string());
+            c.claude_session = None;
+            c.fork_session = false;
         }
         Turn {
             epoch: c.epoch,
             provider: provider.to_string(),
             first: c.plain.is_empty(),
             history: c.native.clone(),
+            claude_session: c.claude_session.clone(),
+            fork_session: c.fork_session,
+        }
+    }
+
+    /// Continues saved session `id` of `provider`, whose plain turns are
+    /// `turns`; in a copy when `fork` (it was started elsewhere).
+    pub fn open_claude_session(&self, provider: &str, id: String, turns: Vec<Value>, fork: bool) {
+        let mut c = self.inner.lock().unwrap();
+        let epoch = c.epoch + 1;
+        *c = Conversation {
+            epoch,
+            owner: Some(provider.to_string()),
+            native: turns.clone(),
+            plain: turns,
+            claude_session: Some(id),
+            fork_session: fork,
+        };
+    }
+
+    /// Remembers the Claude Code session that answered `turn`, for the next
+    /// turn: Coucou's own from now on, so it is no longer copied.
+    pub fn keep_claude_session(&self, turn: &Turn, id: String) {
+        let mut c = self.inner.lock().unwrap();
+        if c.epoch == turn.epoch && c.owner.as_deref() == Some(turn.provider.as_str()) {
+            c.claude_session = Some(id);
+            c.fork_session = false;
         }
     }
 
@@ -125,8 +162,8 @@ pub fn system_prompt(web_search: bool) -> String {
 
 fn system_prompt_for(first_name: Option<&str>, web_search: bool) -> String {
     let opening = match first_name {
-        Some(name) => format!("You are Mochi, {name}'s personal AI assistant living at the top of their screen."),
-        None => "You are Mochi, a personal AI assistant living at the top of the user's screen.".to_string(),
+        Some(name) => format!("You are Hoot, {name}'s personal AI assistant living at the top of their screen."),
+        None => "You are Hoot, a personal AI assistant living at the top of the user's screen.".to_string(),
     };
     let abilities = if web_search {
         "You have web search access and can help with absolutely anything — research, coding, finding places, recommendations, tasks, questions."
@@ -346,11 +383,11 @@ mod tests {
     #[test]
     fn the_prompt_greets_by_first_name_and_claims_web_search_only_for_claude() {
         let p = system_prompt_for(Some("Louis"), true);
-        assert!(p.starts_with("You are Mochi, Louis's personal AI assistant living at the top of their screen."));
+        assert!(p.starts_with("You are Hoot, Louis's personal AI assistant living at the top of their screen."));
         assert!(p.contains("web search access"));
         assert!(p.contains("light Markdown"));
         let p = system_prompt_for(None, false);
-        assert!(p.starts_with("You are Mochi, a personal AI assistant living at the top of the user's screen."));
+        assert!(p.starts_with("You are Hoot, a personal AI assistant living at the top of the user's screen."));
         assert!(!p.contains("web search"));
         assert!(p.contains("no web access"));
     }

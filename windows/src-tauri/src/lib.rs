@@ -5,6 +5,9 @@ mod agents;
 mod agy_approvals;
 mod agy_rules;
 mod chat;
+mod chat_sessions;
+mod island_look;
+mod fullscreen;
 mod claude;
 mod claude_code;
 mod cli_relay;
@@ -168,7 +171,7 @@ fn set_system_languages(app: AppHandle, languages: Vec<String>) {
 fn language_changed(app: &AppHandle) {
     tray::retitle(app);
     if let Some(window) = app.get_webview_window(HUB_LABEL) {
-        let _ = window.set_title("Coucou");
+        let _ = window.set_title("Hoot");
     }
 }
 
@@ -197,9 +200,26 @@ fn set_collapsed(app: AppHandle, shared: State<Shared>, collapsed: bool, width: 
 #[tauri::command]
 fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width: f64, height: f64) {
     shared.gate.set_rect(island::IslandRect { x, y, w: width, h: height });
+    if let Some(win) = island::window(&app) {
+        island_look::island_moved(&win, x, y, width, height);
+    }
     // Without the cursor poll the input region is the click-through: it follows the island.
     if !platform::CURSOR_POLL {
         island::refresh_click_through(&app, &shared.gate);
+    }
+}
+
+/// Local change: the Windows accent colour, "#RRGGBB" (island_look.rs).
+#[tauri::command]
+fn system_accent() -> Option<String> {
+    island_look::accent_hex()
+}
+
+/// Local change: acrylic behind the island, tinted with `tint` (island_look.rs).
+#[tauri::command]
+fn set_island_acrylic(app: AppHandle, on: bool, tint: String) {
+    if let Some(win) = island::window(&app) {
+        island_look::set_acrylic(&win, on, &tint);
     }
 }
 
@@ -605,6 +625,21 @@ fn chat_reset(chat: State<Chat>) {
     chat.reset();
 }
 
+/// The chat folder's saved Claude Code sessions, newest first (chat_sessions.rs).
+#[tauri::command]
+async fn chat_sessions() -> Vec<chat_sessions::Entry> {
+    tauri::async_runtime::spawn_blocking(chat_sessions::list).await.unwrap_or_default()
+}
+
+/// Opens saved session `id` in the chat and returns its turns to show. One
+/// started elsewhere (`fork`) is continued in a copy, so it stays as it was.
+#[tauri::command]
+fn chat_open_session(chat: State<Chat>, id: String, fork: bool) -> Result<Vec<serde_json::Value>, String> {
+    let turns = chat_sessions::messages(&id)?;
+    chat.open_claude_session(&format!("subscription:{}", chat::ANTHROPIC), id, turns.clone(), fork);
+    Ok(turns)
+}
+
 /// Copies a dropped file into the inbox and reports its name back.
 #[tauri::command]
 fn ingest_file(path: String) -> Result<DroppedFile, String> {
@@ -773,7 +808,7 @@ fn create_settings_window(app: &AppHandle) {
     let url = settings_page_url(app);
     match WebviewWindowBuilder::new(app, HUB_LABEL, url)
         .additional_browser_args(BROWSER_ARGS)
-        .title("Coucou")
+        .title("Hoot")
         .inner_size(1100.0, 720.0)
         .min_inner_size(820.0, 560.0)
         .resizable(true)
@@ -925,6 +960,8 @@ pub fn run() {
             set_system_languages,
             set_collapsed,
             set_island_rect,
+            system_accent,
+            set_island_acrylic,
             focus_window,
             reposition,
             fit_zoom,
@@ -965,6 +1002,8 @@ pub fn run() {
             local_connect,
             local_set_key,
             chat_reset,
+            chat_sessions,
+            chat_open_session,
             ingest_file,
             secret_present,
             claude_ready,
@@ -1128,6 +1167,7 @@ pub fn run() {
             }
             gate.set_active(true);
             island::spawn_cursor_poll(handle.clone(), gate.clone());
+            fullscreen::spawn_watch(handle.clone());
 
             log::line(format!("--- Coucou {} started ---", env!("CARGO_PKG_VERSION")));
             hooks::ensure_hook_exe(&handle);

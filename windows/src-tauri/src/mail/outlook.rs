@@ -53,9 +53,24 @@ pub struct Listing {
     pub messages: Vec<Message>,
 }
 
-/// A string inside PowerShell single quotes (nothing is expanded there; ' is doubled).
+/// PowerShell ends a single-quoted string on ' and also on the typographic quotes
+/// U+2018..U+201B, so all of them are doubled.
+const PS_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
+
+fn ps_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if PS_QUOTES.contains(&c) {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A string inside PowerShell single quotes (nothing is expanded there; quotes are doubled).
 pub fn ps(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    format!("'{}'", ps_escape(s))
 }
 
 /// Attaches to the running Outlook, or prints {"error":"notRunning"} and stops. JSON goes
@@ -412,6 +427,8 @@ mod tests {
     fn quotes_never_break_out() {
         assert_eq!(ps("it's"), "'it''s'");
         assert_eq!(ps("$env:x `n"), "'$env:x `n'", "single quotes expand nothing");
+        assert_eq!(ps("a\u{2019}; calc; \u{2018}b"), "'a\u{2019}\u{2019}; calc; \u{2018}\u{2018}b'");
+        assert_eq!(ps("\u{201A}\u{201B}"), "'\u{201A}\u{201A}\u{201B}\u{201B}'");
     }
 
     #[test]

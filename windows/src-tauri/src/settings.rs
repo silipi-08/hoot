@@ -64,6 +64,17 @@ pub struct Settings {
     /// season), "none" or an outfit id — the Mac's raw values. The island reads
     /// anything it doesn't know as "auto", so the value is stored as it comes.
     pub mochi_outfit: String,
+    /// Local change: every other pill's Mochi outfit, by pill ID (`mochi_outfit`
+    /// stays the main pill's). Kept as it comes, like `mochi_outfit`.
+    pub pill_outfits: BTreeMap<String, String>,
+    /// Local change: the island's background, "black" or "accent" (the Windows
+    /// accent colour), its opacity in percent (0, 33, 66, 100), and acrylic
+    /// behind it (island_look.rs). Kept as they come; src/core/look.ts reads them.
+    pub island_background: String,
+    pub island_opacity: f64,
+    pub island_acrylic: bool,
+    /// Local change: hide the island while a full-screen app (a game) has its display (fullscreen.rs).
+    pub hide_over_fullscreen: bool,
     /// A colour of the user's own for a pill's Mochi, by pill ID ("#RRGGBB"),
     /// picked in Settings → Active pills. Empty means the catalog's colours.
     /// Kept as it comes, like `mochi_outfit`: src/core/pill-colors.ts reads
@@ -177,6 +188,11 @@ impl Default for Settings {
             custom_url: String::new(),
             shortcuts: Default::default(),
             mochi_outfit: "auto".into(),
+            pill_outfits: BTreeMap::new(),
+            island_background: "black".into(),
+            island_opacity: 100.0,
+            island_acrylic: false,
+            hide_over_fullscreen: true,
             pill_colors: BTreeMap::new(),
             language: String::new(),
             desktop_mochi: DesktopMochiPref::default(),
@@ -481,6 +497,11 @@ mod tests {
   "customUrl": "https://llm.example.com",
   "shortcuts": { "openChat": { "keys": "Ctrl+Shift+K", "enabled": false } },
   "mochiOutfit": "witchHat",
+  "pillOutfits": { "integration_github": "owl" },
+  "islandBackground": "accent",
+  "islandOpacity": 66.0,
+  "islandAcrylic": true,
+  "hideOverFullscreen": false,
   "pillColors": { "integration_claude": "#2DD4BF" },
   "language": "pt-BR",
   "desktopMochi": { "onDesktop": true, "spot": { "x": 1500.5, "y": -300.0, "space": "screen" } },
@@ -1014,6 +1035,11 @@ mod tests {
                 "customUrl",
                 "shortcuts",
                 "mochiOutfit",
+                "pillOutfits",
+                "islandBackground",
+                "islandOpacity",
+                "islandAcrylic",
+                "hideOverFullscreen",
                 "pillColors",
                 "language",
                 "desktopMochi",

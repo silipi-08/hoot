@@ -456,6 +456,17 @@ function drawMochi(x: CanvasRenderingContext2D, p: Pose) {
   drawHandL(x, hw, hh, p);
   drawHandR(x, hw, hh, p);
 
+  // Local change: Hoot the owl, as mochi/outfits.ts draws him. Ear tufts behind the body.
+  x.fillStyle = "#7A5236";
+  for (const sd of [-1, 1]) {
+    x.beginPath();
+    x.moveTo(sd * hw * 0.28, -hh * 0.8);
+    x.quadraticCurveTo(sd * hw * 0.55, -hh * 1.05, sd * hw * 0.82, -hh * 1.45);
+    x.quadraticCurveTo(sd * hw * 0.74, -hh * 1.0, sd * hw * 0.74, -hh * 0.84);
+    x.closePath();
+    x.fill();
+  }
+
   const body = mochiPath(hw, hh);
   whiteFill(x, body, hw * 0.6, -hh, -hw * 0.6, hh);
 
@@ -476,6 +487,24 @@ function drawMochi(x: CanvasRenderingContext2D, p: Pose) {
   const sp = p.hb * 0.19;
   const lx = p.lookX * hw * 0.42;
   const ly = p.lookY * hh * 0.28 + hh * 0.12 + p.eyeRoll * hh * 1.25;
+  // Local change: the owl's facial discs and orange irises, under the eyes and moving with them.
+  for (const sd of [-1, 1]) {
+    x.beginPath();
+    x.ellipse(sd * sp + lx, ly, er * 2.6, er * 2.75, 0, 0, Math.PI * 2);
+    x.fillStyle = "#E9D3B0";
+    x.fill();
+    x.lineWidth = er * 0.32;
+    x.strokeStyle = "#B98C5A";
+    x.stroke();
+    if (p.eye !== "happy" && p.eye !== "content") {
+      x.beginPath();
+      x.ellipse(sd * sp + lx, ly, er * 1.55, er * 1.65, 0, 0, Math.PI * 2);
+      x.fillStyle = "#F2A13A";
+      x.fill();
+    }
+  }
+  x.fillStyle = "#16171A";
+  x.strokeStyle = "#16171A";
   for (const sd of [-1, 1]) {
     x.save();
     x.translate(sd * sp + lx, ly);
@@ -499,6 +528,14 @@ function drawMochi(x: CanvasRenderingContext2D, p: Pose) {
     }
     x.restore();
   }
+  // Local change: the beak, between and below the eyes.
+  x.beginPath();
+  x.moveTo(lx - er * 0.75, ly + er * 1.9);
+  x.lineTo(lx + er * 0.75, ly + er * 1.9);
+  x.lineTo(lx, ly + er * 3.6);
+  x.closePath();
+  x.fillStyle = "#E0A030";
+  x.fill();
   x.restore();
 
   // Activity badge

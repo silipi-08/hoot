@@ -9,6 +9,10 @@
 // server, no skill, nothing saved to resume, and it runs in an empty folder of
 // Coucou's, so no CLAUDE.md is picked up. It may only use the tools it is
 // given: web search for the chat, and reading the one dropped file.
+//
+// Local change: when COUCOU_CLAUDE_CHAT_DIR names a folder, the chat runs
+// there as a terminal session would: the user's settings, hooks, CLAUDE.md
+// and permissions load, the session is saved, and later turns resume it.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -40,6 +44,19 @@ pub struct Request<'a> {
     /// A folder the run may read from, besides its own.
     pub read_dir: Option<&'a Path>,
     pub timeout: Duration,
+    /// Run as a saved session in this folder (see chat_dir), not kept apart.
+    pub home: Option<&'a Path>,
+    /// The saved session to continue (only with `home`).
+    pub resume: Option<&'a str>,
+    /// Continue `resume` in a new session, leaving it as it was.
+    pub fork: bool,
+}
+
+const CHAT_DIR_VAR: &str = "COUCOU_CLAUDE_CHAT_DIR";
+
+/// The folder the chat runs in as a saved session, when COUCOU_CLAUDE_CHAT_DIR names one.
+pub fn chat_dir() -> Option<PathBuf> {
+    std::env::var_os(CHAT_DIR_VAR).map(PathBuf::from).filter(|p| p.is_dir())
 }
 
 /// The Claude Code CLI, when it is installed.
@@ -58,8 +75,16 @@ pub fn models() -> Vec<ModelInfo> {
 
 /// Runs `claude -p` once and returns the text of its answer, or why there is none.
 pub async fn ask(request: &Request<'_>) -> Result<String, String> {
+    ask_session(request).await.map(|(text, _)| text)
+}
+
+/// As `ask`, with the id of the session that answered.
+pub async fn ask_session(request: &Request<'_>) -> Result<(String, Option<String>), String> {
     let exe = exe().ok_or_else(|| t("Claude Code is not installed."))?;
-    let workdir = settings::local_dir().join("relay");
+    let workdir = match request.home {
+        Some(dir) => dir.to_path_buf(),
+        None => settings::local_dir().join("relay"),
+    };
     std::fs::create_dir_all(&workdir).map_err(|e| e.to_string())?;
 
     let mut cmd = tokio::process::Command::new(&exe);
@@ -101,6 +126,9 @@ pub async fn ask(request: &Request<'_>) -> Result<String, String> {
 }
 
 fn args(request: &Request<'_>) -> Vec<OsString> {
+    if request.home.is_some() {
+        return home_args(request);
+    }
     let mut out: Vec<OsString> = [
         "-p",
         "--output-format",
@@ -129,8 +157,30 @@ fn args(request: &Request<'_>) -> Vec<OsString> {
     out
 }
 
-/// The answer's text from `claude -p --output-format json`.
-fn parse(stdout: &[u8]) -> Result<String, String> {
+/// A saved session in the user's folder: their settings decide tools and
+/// permissions, Claude Code's own prompt stays and Mochi's is added to it.
+fn home_args(request: &Request<'_>) -> Vec<OsString> {
+    let mut out: Vec<OsString> =
+        ["-p", "--output-format", "json", "--model", request.model, "--append-system-prompt", request.system]
+            .iter()
+            .map(OsString::from)
+            .collect();
+    if let Some(id) = request.resume {
+        out.push("--resume".into());
+        out.push(id.into());
+        if request.fork {
+            out.push("--fork-session".into());
+        }
+    }
+    if let Some(dir) = request.read_dir {
+        out.push("--add-dir".into());
+        out.push(dir.as_os_str().to_owned());
+    }
+    out
+}
+
+/// The answer's text and session id from `claude -p --output-format json`.
+fn parse(stdout: &[u8]) -> Result<(String, Option<String>), String> {
     let json: Value = serde_json::from_slice(stdout).map_err(|_| t("Claude Code gave no answer."))?;
     let result = json.get("result").and_then(Value::as_str).unwrap_or("").trim();
     if json.get("is_error").and_then(Value::as_bool).unwrap_or(false) {
@@ -140,7 +190,8 @@ fn parse(stdout: &[u8]) -> Result<String, String> {
     if result.is_empty() {
         return Err(t("No response text."));
     }
-    Ok(result.to_string())
+    let session = json.get("session_id").and_then(Value::as_str).map(str::to_string);
+    Ok((result.to_string(), session))
 }
 
 /// One chat turn as a single prompt: the earlier plain turns, the context the
@@ -188,6 +239,9 @@ mod tests {
             tools: &[],
             read_dir: None,
             timeout: Duration::from_secs(1),
+            home: None,
+            resume: None,
+            fork: false,
         };
         let a = strings(&args(&request));
         assert_eq!(&a[..8], ["-p", "--output-format", "json", "--model", "claude-x", "--system-prompt", "sys", "--tools"]);
@@ -211,8 +265,34 @@ mod tests {
     }
 
     #[test]
+    fn a_home_run_loads_the_users_settings_and_resumes_its_session() {
+        let home = PathBuf::from("/vault");
+        let request = Request {
+            model: "claude-x",
+            system: "sys",
+            prompt: "hi",
+            tools: &["WebSearch"],
+            read_dir: None,
+            timeout: Duration::from_secs(1),
+            home: Some(&home),
+            resume: None,
+            fork: false,
+        };
+        let a = strings(&args(&request));
+        assert_eq!(a, ["-p", "--output-format", "json", "--model", "claude-x", "--append-system-prompt", "sys"]);
+        let a = strings(&args(&Request { resume: Some("abc"), ..request }));
+        assert_eq!(&a[7..], ["--resume", "abc"]);
+        let a = strings(&args(&Request { resume: Some("abc"), fork: true, ..request }));
+        assert_eq!(&a[7..], ["--resume", "abc", "--fork-session"]);
+    }
+
+    #[test]
     fn the_answer_or_the_error_comes_from_the_result_field() {
-        assert_eq!(parse(br#"{"type":"result","is_error":false,"result":" Hi "}"#).unwrap(), "Hi");
+        assert_eq!(
+            parse(br#"{"type":"result","is_error":false,"result":" Hi ","session_id":"s1"}"#).unwrap(),
+            ("Hi".to_string(), Some("s1".to_string()))
+        );
+        assert_eq!(parse(br#"{"type":"result","is_error":false,"result":" Hi "}"#).unwrap().0, "Hi");
         assert_eq!(parse(br#"{"is_error":true,"result":"Not logged in"}"#).unwrap_err(), "Not logged in");
         assert_eq!(parse(br#"{"is_error":true}"#).unwrap_err(), "Claude Code could not answer.");
         assert_eq!(parse(br#"{"is_error":false,"result":"  "}"#).unwrap_err(), "No response text.");

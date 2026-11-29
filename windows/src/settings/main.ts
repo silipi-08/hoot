@@ -12,6 +12,7 @@ import {
 } from "../core/shortcuts";
 import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import { closedIsland } from "../core/closed";
+import { ISLAND_OPACITIES, islandOpacity } from "../core/look";
 import type { UpdateStatus } from "../core/update";
 import { SOUND_NAMES } from "../core/sound";
 import {
@@ -1099,6 +1100,30 @@ function generalSection(): HTMLElement {
     void save();
   });
 
+  // Local change: the island's look (core/look.ts).
+  const background = h("select", {}) as HTMLSelectElement;
+  background.append(
+    h("option", { value: "black", text: t("Black") }),
+    h("option", { value: "accent", text: t("Windows accent color") }),
+  );
+  background.value = settings.islandBackground === "accent" ? "accent" : "black";
+  background.addEventListener("change", () => {
+    settings.islandBackground = background.value;
+    void save();
+  });
+  const opacity = h("select", {}) as HTMLSelectElement;
+  for (const step of ISLAND_OPACITIES) opacity.append(h("option", { value: String(step), text: `%${step}` }));
+  opacity.value = String(islandOpacity(settings));
+  opacity.addEventListener("change", () => {
+    settings.islandOpacity = Number(opacity.value);
+    void save();
+  });
+  const acrylic = toggle(settings.islandAcrylic === true, (v) => { settings.islandAcrylic = v; void save(); });
+  const overFullscreen = toggle(settings.hideOverFullscreen !== false, (v) => {
+    settings.hideOverFullscreen = v;
+    void save();
+  });
+
   const sound = toggle(settings.soundEnabled, (v) => { settings.soundEnabled = v; void save(); });
   const openOnHover = toggle(settings.openOnHover, (v) => { settings.openOnHover = v; void save(); });
   const autostart = toggle(settings.autostart, (v) => { settings.autostart = v; void save(); });
@@ -1106,6 +1131,10 @@ function generalSection(): HTMLElement {
     setSwitch(sound, settings.soundEnabled);
     setSwitch(openOnHover, settings.openOnHover);
     setSwitch(autostart, settings.autostart);
+    setSwitch(acrylic, settings.islandAcrylic === true);
+    setSwitch(overFullscreen, settings.hideOverFullscreen !== false);
+    background.value = settings.islandBackground === "accent" ? "accent" : "black";
+    opacity.value = String(islandOpacity(settings));
     // A field being edited keeps what is in it; it catches up when it is left.
     if (document.activeElement !== volume) volume.value = String(settings.soundVolume);
     if (document.activeElement !== autoClose) {
@@ -1146,6 +1175,13 @@ function generalSection(): HTMLElement {
       closed,
     ),
     h("div", { class: "hint", text: t("A PC has no notch: once closed, a small island stays at the top of the screen. Hover it to bring Coucou back. Hidden, move the pointer to the very top of the screen.") }),
+    h("div", { class: "row" }, h("label", { text: t("Island color") }), background),
+    h("div", { class: "hint", text: t("With the Windows accent color the island follows it, also when Windows takes it from the wallpaper. On a light color its text turns dark.") }),
+    h("div", { class: "row" }, h("label", { text: t("Island opacity") }), opacity),
+    h("div", { class: "row" }, h("label", { text: t("Acrylic") }), acrylic),
+    h("div", { class: "hint", text: t("Blurs what is behind the island, as Windows does. Shows best below 100 % opacity.") }),
+    h("div", { class: "row" }, h("label", { text: t("Hide over full-screen apps") }), overFullscreen),
+    h("div", { class: "hint", text: t("While a game or another full-screen app fills the island's display, the island steps aside: it costs no frames and the pointer can't wake it. It comes back when the app closes.") }),
     h("div", { class: "row" },
       h("label", { text: t("Auto-close") }),
       autoClose,
@@ -1458,7 +1494,7 @@ function applyLanguage() {
 
 function applyDirection() {
   document.documentElement.dir = isRtl() ? "rtl" : "ltr";
-  document.title = "Coucou";
+  document.title = "Hoot";
 }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────

@@ -85,9 +85,11 @@ test("auto dresses for the season, any other choice is worn as is", () => {
 });
 
 test("the stored values are the Mac's, in the wardrobe's order", () => {
+  // Local change: the animal outfits come after the Mac's, which stay as they are.
   assert.deepEqual([...OUTFIT_SELECTIONS], [
     "auto", "none", "partyHat", "beanie", "crown", "sunglasses", "roundGlasses",
     "bow", "scarf", "witchHat", "pumpkin", "santaHat", "bunnyEars",
+    "owl", "cat", "fox", "panda", "bear",
   ]);
   for (const sel of OUTFIT_SELECTIONS) assert.ok(OUTFIT_LABELS[sel], `${sel} has a label`);
 });

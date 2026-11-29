@@ -29,6 +29,8 @@ use crate::{claude_code, platform, secrets, settings};
 
 /// How long a chat turn may take: it may search the web.
 const CHAT_TIMEOUT: Duration = Duration::from_secs(180);
+/// A turn in the chat folder runs the user's hooks and tools, so it may take longer.
+const HOME_CHAT_TIMEOUT: Duration = Duration::from_secs(600);
 /// A dropped text file's contents go in the prompt up to this size.
 const MAX_INLINE_TEXT: u64 = 200_000;
 
@@ -499,16 +501,29 @@ pub async fn send(
         // Reading a dropped file, Claude Code reads it itself and gets no web at all.
         let inbox = crate::files::inbox_dir();
         let tools: &[&str] = if reads_file { &["Read"] } else { &["WebSearch", "WebFetch"] };
-        let prompt = claude_code::chat_prompt(&turn.history, turn.first, context.as_ref(), &query);
-        claude_code::ask(&claude_code::Request {
+        // In the chat folder the saved session holds the history: only the new message goes.
+        let home = claude_code::chat_dir();
+        let resume = turn.claude_session.as_deref().filter(|_| home.is_some());
+        // A session started elsewhere (the desktop app, a terminal) is continued in a copy.
+        let fork = resume.is_some() && turn.fork_session;
+        let history: &[Value] = if resume.is_some() { &[] } else { &turn.history };
+        let prompt = claude_code::chat_prompt(history, turn.first, context.as_ref(), &query);
+        let (text, session) = claude_code::ask_session(&claude_code::Request {
             model,
             system: &system,
             prompt: &prompt,
             tools,
             read_dir: reads_file.then_some(inbox.as_path()),
-            timeout: CHAT_TIMEOUT,
+            timeout: if home.is_some() { HOME_CHAT_TIMEOUT } else { CHAT_TIMEOUT },
+            home: home.as_deref(),
+            resume,
+            fork,
         })
-        .await?
+        .await?;
+        if let (Some(_), Some(id)) = (&home, session) {
+            chat.keep_claude_session(&turn, id);
+        }
+        text
     } else {
         let prompt = chat_prompt(&turn.history, turn.first, context.as_ref(), &query);
         let policy = (cli == Cli::Gemini && reads_file).then(|| {

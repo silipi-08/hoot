@@ -55,6 +55,42 @@ function renderMochi(size) {
   const ew = R * 0.25 * fx;
   const eh = R * 0.27 * fy;
 
+  // Local change: Hoot's owl parts, the same as src/mochi/outfits.ts draws.
+  const inEllipse = (px, py, ox, oy, ax, ay) => ((px - ox) / ax) ** 2 + ((py - oy) / ay) ** 2 <= 1;
+  const inTriangle = (px, py, [a, b, c]) => {
+    const s = (p, q, r) => (p[0] - r[0]) * (q[1] - r[1]) - (q[0] - r[0]) * (p[1] - r[1]);
+    const d1 = s([px, py], a, b);
+    const d2 = s([px, py], b, c);
+    const d3 = s([px, py], c, a);
+    return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+  };
+  const top = -ry;
+  const tufts = [-1, 1].map((sd) => [
+    [sd * rx * 0.3, top + R * 0.12],
+    [sd * rx * 0.72, top + R * 0.08],
+    [sd * rx * 0.78, top - R * 0.5],
+  ]);
+  const beakY = Math.sin(0.3) * ry;
+  const beak = [[-R * 0.1, beakY - R * 0.06], [R * 0.1, beakY - R * 0.06], [0, beakY + R * 0.16]];
+  const discRx = R * 0.36 * fx;
+  const discRy = R * 0.38 * fy;
+  const ring = R * 0.05;
+  /** The owl part's colour at body-local (px, py), topmost first; null where there is none. */
+  const owlColor = (px, py) => {
+    const eye = (sd) => [px - sd * ex, py - ey];
+    if (inTriangle(px, py, beak)) return [224, 160, 48];
+    for (const sd of [-1, 1]) {
+      const [qx, qy] = eye(sd);
+      if (insidePill(qx, qy, ew, eh)) return null; // the eye shows (drawn by the body pass)
+      if (inEllipse(qx, qy, 0, 0, R * 0.2 * fx, R * 0.22 * fy)) return [242, 161, 58];
+      if (inEllipse(qx, qy, 0, 0, discRx - ring, discRy - ring)) return [233, 211, 176];
+      if (inEllipse(qx, qy, 0, 0, discRx, discRy)) return [185, 140, 90];
+    }
+    if (insideBody(px, py, rx + rim, ry + rim)) return null;
+    for (const tri of tufts) if (inTriangle(px, py, tri)) return [122, 82, 54];
+    return null;
+  };
+
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       let bodyHits = 0;
@@ -76,7 +112,19 @@ function renderMochi(size) {
           }
         }
       }
-      if (rimHits === 0) continue;
+      // Local change: Hoot the owl. Each subsample takes the colour of the topmost
+      // part over it: tufts, rim, body, disc ring, disc, iris, eye, beak.
+      const owl = [0, 0, 0];
+      let owlHits = 0;
+      for (let sy = 0; sy < SS; sy++) {
+        for (let sx = 0; sx < SS; sx++) {
+          const c = owlColor(x + (sx + 0.5) / SS - cx, y + (sy + 0.5) / SS - cy);
+          if (!c) continue;
+          owlHits++;
+          for (let i = 0; i < 3; i++) owl[i] += c[i];
+        }
+      }
+      if (rimHits === 0 && owlHits === 0) continue;
 
       const total = SS * SS;
       const rimA = rimHits / total;
@@ -96,6 +144,14 @@ function renderMochi(size) {
       }
       if (eyeA > 0) {
         col = col.map((c, i) => c * (1 - eyeA) + INK[i] * eyeA);
+      }
+      if (owlHits > 0) {
+        // The owl's parts cover what is under them, as a share of the pixel.
+        const a = owlHits / total;
+        const mean = owl.map((c) => c / owlHits);
+        const under = alpha > 0 ? col : mean;
+        col = under.map((c, i) => c * (1 - a) + mean[i] * a);
+        alpha = Math.min(1, alpha + a * (1 - alpha));
       }
 
       const o = (y * size + x) * 4;

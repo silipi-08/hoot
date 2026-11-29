@@ -19,7 +19,8 @@ import { SPOTIFY_ID, Spotify, islandDances } from "../core/spotify";
 import { BotEngine, hexToRGB } from "../mochi/engine";
 import { Greeting } from "../mochi/greeting";
 import { createMiniBot, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
-import { SeasonCache, parseOutfit } from "../mochi/wardrobe";
+import { SeasonCache, pillOutfit, type OutfitSelection } from "../mochi/wardrobe";
+import { islandLook } from "../core/look";
 import { UploadCanvas } from "../upload/canvas";
 import { USC, UploadSeq, uploadProgressCurve } from "../upload/sequence";
 import { dominantPct, planColor } from "../core/plan";
@@ -289,8 +290,11 @@ export class Island {
       openSettingsWindow: () => void Bridge.openSettingsWindow(),
       blip: () => Sound.play("blip"),
       chooseOutfit: (selection) => {
-        if (parseOutfit(State.settings.mochiOutfit) === selection) return;
-        State.settings.mochiOutfit = selection;
+        // Local change: the wardrobe dresses the focused pill's Mochi.
+        if (this.focusedOutfit() === selection) return;
+        const pill = this.focusedPillId();
+        if (pill === State.mainPillId) State.settings.mochiOutfit = selection;
+        else State.settings.pillOutfits = { ...State.settings.pillOutfits, [pill]: selection };
         void Bridge.saveSettings(State.settings);
         Sound.play("pop");
         this.engine.triggerEmote("proud");
@@ -1404,15 +1408,12 @@ export class Island {
         this.engine.slotHVel = 0;
       }
     }
-    // Only the main Mochi is dressed — the one of the main tool's pill (Settings →
-    // Active pills): a focused integration pill shows its own colours, unless
-    // the wardrobe is open (BotCanvasView.showOutfit, macOS).
+    // Local change: every pill's Mochi wears its own outfit (mochi/wardrobe.ts
+    // pillOutfit), so the big one wears the focused pill's.
     // In the wardrobe the hovered outfit swaps in at once, without the drop-in.
     const inWardrobe = State.mode === "expanded" && State.view === "wardrobe";
-    const mainFocused = State.focusId == null || State.focusId === State.mainPillId;
-    const showOutfit = mainFocused || State.mode !== "expanded" || inWardrobe;
-    const outfit = State.wardrobePreview ?? this.seasons.get(parseOutfit(State.settings.mochiOutfit));
-    this.engine.setOutfit(showOutfit ? outfit : "none", !inWardrobe);
+    const outfit = State.wardrobePreview ?? this.seasons.get(this.focusedOutfit());
+    this.engine.setOutfit(outfit, !inWardrobe);
     // Dances while music plays: always in the compact island, expanded only on
     // the music pill's card (BotCanvasView, macOS). Asked every frame.
     this.engine.setDancing(islandDances({
@@ -1435,6 +1436,15 @@ export class Island {
     this.engine.applyDance(ctx, w, hCss);
     this.engine.draw(ctx, w, hCss);
     ctx.restore();
+  }
+
+  /** Local change: the pill whose Mochi the big one shows, and what it wears. */
+  private focusedPillId(): string {
+    return State.focusId ?? State.mainPillId;
+  }
+
+  private focusedOutfit(): OutfitSelection {
+    return pillOutfit(State.settings, this.focusedPillId(), State.mainPillId);
   }
 
   /** BotCanvasView.lookX / lookY — tanh of the distance to the bot. */
@@ -1556,7 +1566,44 @@ export class Island {
   }
 
   /** Applies settings coming from Rust at boot. */
+  // Local change: the island's look (core/look.ts). The accent colour is asked
+  // again every few seconds while the island follows it: Windows changes it
+  // with the wallpaper when its accent colour is automatic.
+  private accent: string | null = null;
+  private accentTimer: number | null = null;
+  private appliedLook = "";
+
+  private applyLook() {
+    const look = islandLook(State.settings, this.accent);
+    this.islandEl.style.background = look.background;
+    this.islandEl.toggleAttribute("data-light", look.light);
+    for (const name of ["--card", "--card-flat", "--tab-on"] as const) {
+      if (look.surfaces) this.islandEl.style.setProperty(name, look.surfaces[name]);
+      else this.islandEl.style.removeProperty(name);
+    }
+    const key = `${look.acrylic}|${look.tint}`;
+    if (key !== this.appliedLook) {
+      this.appliedLook = key;
+      void Bridge.setIslandAcrylic(look.acrylic, look.tint);
+    }
+    const follow = State.settings.islandBackground === "accent";
+    if (follow && this.accentTimer == null) {
+      const ask = () =>
+        void Bridge.systemAccent().then((c) => {
+          if (c === this.accent) return;
+          this.accent = c;
+          this.applyLook();
+        });
+      ask();
+      this.accentTimer = window.setInterval(ask, 4000);
+    } else if (!follow && this.accentTimer != null) {
+      window.clearInterval(this.accentTimer);
+      this.accentTimer = null;
+    }
+  }
+
   applySettings() {
+    this.applyLook();
     // The closed island may have changed: what it shows, or whether it shows.
     this.closedKey = "";
     this.updateClosed();

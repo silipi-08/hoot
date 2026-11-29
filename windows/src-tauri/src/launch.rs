@@ -54,6 +54,16 @@ impl Origin {
         }
     }
 
+    /// Local change: what comes after the prompt. The island's session is served
+    /// to the Claude apps (Remote Control). Its optional name would take a prompt
+    /// that came after it, and Windows PowerShell drops a `--` given to a program.
+    pub fn trailing_flags(self) -> &'static str {
+        match self {
+            Origin::Island => " --remote-control",
+            Origin::Phone => "",
+        }
+    }
+
     /// How the Linux shell names Claude Code. From a phone, `command claude`:
     /// the program on $PATH, never an alias or a shell function from the
     /// user's .bashrc or .zshrc, which could add a flag of its own (an alias
@@ -97,8 +107,12 @@ pub fn sh_quote(s: &str) -> String {
 /// shell again in the project once Claude Code quits.
 #[cfg_attr(windows, allow(dead_code))]
 pub fn shell_command(shell: &str, has_prompt: bool, origin: Origin) -> Vec<String> {
-    let (claude, flags) = (origin.shell_claude(), origin.claude_flags());
-    let run = if has_prompt { format!(r#"{claude}{flags} "$COUCOU_PROMPT""#) } else { format!("{claude}{flags}") };
+    let (claude, flags, trailing) = (origin.shell_claude(), origin.claude_flags(), origin.trailing_flags());
+    let run = if has_prompt {
+        format!(r#"{claude}{flags} "$COUCOU_PROMPT"{trailing}"#)
+    } else {
+        format!("{claude}{flags}{trailing}")
+    };
     vec![shell.to_string(), "-lic".to_string(), format!("{run}; exec {} -l", sh_quote(shell))]
 }
 
@@ -180,13 +194,14 @@ pub fn windows_prompt(prompt: &str) -> String {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn powershell_script(prompt_file: Option<&str>, origin: Origin) -> String {
     let claude = format!("& (Get-Command claude -CommandType Application -TotalCount 1){}", origin.claude_flags());
+    let trailing = origin.trailing_flags();
     match prompt_file {
-        None => claude,
+        None => format!("{claude}{trailing}"),
         Some(file) => {
             let f = ps_quote(file);
             format!(
                 "$env:COUCOU_PROMPT = Get-Content -LiteralPath {f} -Raw -Encoding UTF8; \
-                 Remove-Item -LiteralPath {f}; {claude} $env:COUCOU_PROMPT"
+                 Remove-Item -LiteralPath {f}; {claude} $env:COUCOU_PROMPT{trailing}"
             )
         }
     }
@@ -450,9 +465,12 @@ mod tests {
     fn the_shell_runs_claude_with_the_variable_never_the_prompt() {
         assert_eq!(
             shell_command("/bin/zsh", true, Origin::Island),
-            s(&["/bin/zsh", "-lic", r#"claude "$COUCOU_PROMPT"; exec /bin/zsh -l"#])
+            s(&["/bin/zsh", "-lic", r#"claude "$COUCOU_PROMPT" --remote-control; exec /bin/zsh -l"#])
         );
-        assert_eq!(shell_command("/usr/bin/fish", false, Origin::Island), s(&["/usr/bin/fish", "-lic", "claude; exec /usr/bin/fish -l"]));
+        assert_eq!(
+            shell_command("/usr/bin/fish", false, Origin::Island),
+            s(&["/usr/bin/fish", "-lic", "claude --remote-control; exec /usr/bin/fish -l"])
+        );
     }
 
     #[test]
@@ -549,11 +567,11 @@ mod tests {
         assert_eq!(spawn.dir, "/home/me/p");
         assert_eq!(spawn.env, vec![("COUCOU_PROMPT".to_string(), nasty.to_string())]);
         assert!(spawn.args.iter().all(|a| !a.contains("login") && !a.contains("rm -rf")), "{:?}", spawn.args);
-        assert_eq!(spawn.args.last().unwrap(), r#"claude "$COUCOU_PROMPT"; exec /bin/zsh -l"#);
+        assert_eq!(spawn.args.last().unwrap(), r#"claude "$COUCOU_PROMPT" --remote-control; exec /bin/zsh -l"#);
 
         let empty = linux_spawn("kitty", "/bin/zsh", "/home/me/p", "  \n ", Origin::Island);
         assert!(empty.env.is_empty());
-        assert_eq!(empty.args.last().unwrap(), "claude; exec /bin/zsh -l");
+        assert_eq!(empty.args.last().unwrap(), "claude --remote-control; exec /bin/zsh -l");
     }
 
     #[test]
@@ -565,13 +583,16 @@ mod tests {
 
     #[test]
     fn powershell_reads_the_prompt_from_our_file() {
-        assert_eq!(powershell_script(None, Origin::Island), "& (Get-Command claude -CommandType Application -TotalCount 1)");
+        assert_eq!(
+            powershell_script(None, Origin::Island),
+            "& (Get-Command claude -CommandType Application -TotalCount 1) --remote-control"
+        );
         let script = powershell_script(Some(r"C:\Temp\coucou-prompt-ab.txt"), Origin::Island);
         assert_eq!(
             script,
             "$env:COUCOU_PROMPT = Get-Content -LiteralPath 'C:\\Temp\\coucou-prompt-ab.txt' -Raw -Encoding UTF8; \
              Remove-Item -LiteralPath 'C:\\Temp\\coucou-prompt-ab.txt'; \
-             & (Get-Command claude -CommandType Application -TotalCount 1) $env:COUCOU_PROMPT"
+             & (Get-Command claude -CommandType Application -TotalCount 1) $env:COUCOU_PROMPT --remote-control"
         );
         // wt.exe re-joins its arguments in quotes: none may be inside.
         assert!(!script.contains('"'));

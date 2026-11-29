@@ -938,6 +938,256 @@ function bunnyEars(ctx: Ctx, H: Head) {
   }
 }
 
+// ── Animals (local change) ────────────────────────────────────────────────────
+// Each changes the face, not only the head: ears behind it, markings on the
+// face under the eyes (drawOutfitUnderEyes), a nose, beak or mouth in front.
+
+/** Animal outfits: every one has the three layers below. */
+export const ANIMALS: ReadonlySet<Outfit> = new Set(["owl", "cat", "fox", "panda", "bear"]);
+
+interface FacePt { x: number; y: number; fx: number; fy: number; visible: boolean }
+
+/**
+ * A point on the face at latitude `lat` (radians, up positive) and longitude
+ * `lon` (0 = facing the viewer), placed the way the engine places the eyes, so
+ * markings stay on them when the head turns. fx/fy foreshorten what is drawn there.
+ */
+function facePt(H: Head, lat: number, lon: number): FacePt {
+  const yaw = lon + H.yaw;
+  const pitch = lat + H.pitch;
+  const cp = Math.cos(pitch);
+  return {
+    x: Math.sin(yaw) * cp * H.rx,
+    y: -Math.sin(pitch) * H.ry,
+    fx: Math.max(0.15, Math.cos(yaw)),
+    fy: Math.max(0.15, cp),
+    visible: Math.cos(yaw) * cp > 0.05,
+  };
+}
+
+/** Draws `fn` at a face point, foreshortened, if it faces the viewer. */
+function onFace(ctx: Ctx, H: Head, lat: number, lon: number, fn: (c: Ctx) => void) {
+  const p = facePt(H, lat, lon);
+  if (!p.visible) return;
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.scale(p.fx, p.fy);
+  fn(ctx);
+  ctx.restore();
+}
+
+function ellipse(ctx: Ctx, x: number, y: number, rx: number, ry: number, fill: string, rot = 0) {
+  ctx.beginPath();
+  ctx.ellipse(x, y, Math.max(0.01, rx), Math.max(0.01, ry), rot, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+/** A pointed ear rooted on the top of the head (cat, fox). */
+function pointedEar(ctx: Ctx, H: Head, sd: number, outer: string, inner: string) {
+  const R = H.R;
+  const root = proj(H, [sd * 0.5, 0.86, 0]);
+  const tip = { x: root.x + sd * R * 0.22, y: root.y - R * 0.62 };
+  const half = R * 0.3;
+  ctx.beginPath();
+  ctx.moveTo(root.x - half, root.y + R * 0.08);
+  ctx.quadraticCurveTo(tip.x - sd * R * 0.05, tip.y + R * 0.1, tip.x, tip.y);
+  ctx.quadraticCurveTo(tip.x + sd * R * 0.04, tip.y + R * 0.2, root.x + half, root.y + R * 0.08);
+  ctx.closePath();
+  ctx.fillStyle = outer;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(root.x - half * 0.5, root.y);
+  ctx.lineTo(tip.x - sd * R * 0.02, tip.y + R * 0.18);
+  ctx.lineTo(root.x + half * 0.5, root.y);
+  ctx.closePath();
+  ctx.fillStyle = inner;
+  ctx.fill();
+}
+
+/** A round ear on the top of the head (bear, panda). */
+function roundEar(ctx: Ctx, H: Head, sd: number, outer: string, inner: string) {
+  const R = H.R;
+  const root = proj(H, [sd * 0.62, 0.78, 0]);
+  ellipse(ctx, root.x, root.y - R * 0.12, R * 0.27, R * 0.25, outer);
+  ellipse(ctx, root.x, root.y - R * 0.1, R * 0.14, R * 0.13, inner);
+}
+
+function animalBehind(ctx: Ctx, outfit: Outfit, H: Head) {
+  const R = H.R;
+  for (const sd of [-1, 1]) {
+    switch (outfit) {
+      case "cat": pointedEar(ctx, H, sd, "#9A9AA3", "#F4A6C0"); break;
+      case "fox": pointedEar(ctx, H, sd, "#E8772E", "#2B1C14"); break;
+      case "bear": roundEar(ctx, H, sd, "#8B5A3C", "#C99A72"); break;
+      case "panda": roundEar(ctx, H, sd, "#2E2E34", "#2E2E34"); break;
+      case "owl": {
+        // Ear tufts: two feathered points, leaning out.
+        const root = proj(H, [sd * 0.55, 0.84, 0]);
+        ctx.beginPath();
+        ctx.moveTo(root.x - R * 0.2, root.y + R * 0.06);
+        ctx.quadraticCurveTo(root.x + sd * R * 0.05, root.y - R * 0.3, root.x + sd * R * 0.32, root.y - R * 0.5);
+        ctx.quadraticCurveTo(root.x + sd * R * 0.12, root.y - R * 0.1, root.x + R * 0.2, root.y + R * 0.06);
+        ctx.closePath();
+        ctx.fillStyle = "#7A5236";
+        ctx.fill();
+        break;
+      }
+      default: break;
+    }
+  }
+}
+
+/** Markings on the face, under the eyes (the eyes are drawn on top of them). */
+function animalUnderEyes(ctx: Ctx, outfit: Outfit, H: Head) {
+  const R = H.R;
+  switch (outfit) {
+    case "owl":
+      // Facial discs and an orange iris around each eye.
+      for (const e of eyeFrames(H)) {
+        if (!e.visible) continue;
+        ctx.save();
+        ctx.translate(e.x, e.y);
+        ctx.scale(e.fx, e.fy);
+        ellipse(ctx, 0, 0, R * 0.36, R * 0.38, "#E9D3B0");
+        ctx.lineWidth = Math.max(0.6, R * 0.04);
+        ctx.strokeStyle = "#B98C5A";
+        ctx.stroke();
+        ellipse(ctx, 0, 0, R * 0.2, R * 0.22, "#F2A13A");
+        ctx.restore();
+      }
+      break;
+    case "panda":
+      // Tilted patches, a little lighter than the eyes so they still show.
+      for (const e of eyeFrames(H)) {
+        if (!e.visible) continue;
+        ctx.save();
+        ctx.translate(e.x, e.y + R * 0.03);
+        ctx.scale(e.fx, e.fy);
+        ellipse(ctx, 0, 0, R * 0.24, R * 0.3, "#5A5A62", e.sd * -0.5);
+        ctx.restore();
+      }
+      break;
+    case "fox":
+      // A white muzzle over the lower face.
+      onFace(ctx, H, -0.5, -0.3, (c) => ellipse(c, 0, 0, R * 0.42, R * 0.3, "#FFF6EC"));
+      onFace(ctx, H, -0.5, 0.3, (c) => ellipse(c, 0, 0, R * 0.42, R * 0.3, "#FFF6EC"));
+      break;
+    case "bear":
+      onFace(ctx, H, -0.42, 0, (c) => ellipse(c, 0, 0, R * 0.36, R * 0.26, "#E3C29B"));
+      break;
+    default: break;
+  }
+}
+
+/** Nose, beak, mouth and whiskers, in front of everything. */
+function animalFront(ctx: Ctx, outfit: Outfit, H: Head, simple: boolean) {
+  const R = H.R;
+  const ink = "rgba(40,28,24,0.85)";
+  const lw = Math.max(0.6, R * 0.05);
+  switch (outfit) {
+    case "owl":
+      onFace(ctx, H, -0.3, 0, (c) => {
+        c.beginPath();
+        c.moveTo(-R * 0.1, -R * 0.06);
+        c.lineTo(R * 0.1, -R * 0.06);
+        c.lineTo(0, R * 0.16);
+        c.closePath();
+        c.fillStyle = "#E0A030";
+        c.fill();
+      });
+      break;
+    case "cat":
+      onFace(ctx, H, -0.32, 0, (c) => {
+        c.beginPath();
+        c.moveTo(-R * 0.07, -R * 0.03);
+        c.lineTo(R * 0.07, -R * 0.03);
+        c.lineTo(0, R * 0.06);
+        c.closePath();
+        c.fillStyle = "#F48FB1";
+        c.fill();
+        // The "w" of the mouth.
+        c.beginPath();
+        c.moveTo(-R * 0.12, R * 0.12);
+        c.quadraticCurveTo(-R * 0.06, R * 0.2, 0, R * 0.08);
+        c.quadraticCurveTo(R * 0.06, R * 0.2, R * 0.12, R * 0.12);
+        c.lineWidth = lw;
+        c.lineCap = "round";
+        c.strokeStyle = ink;
+        c.stroke();
+      });
+      if (!simple) {
+        for (const sd of [-1, 1]) {
+          onFace(ctx, H, -0.36, sd * 0.42, (c) => {
+            c.lineWidth = Math.max(0.5, R * 0.03);
+            c.lineCap = "round";
+            c.strokeStyle = "rgba(40,28,24,0.55)";
+            for (const dy of [-0.06, 0.04]) {
+              c.beginPath();
+              c.moveTo(0, R * dy);
+              c.lineTo(sd * R * 0.36, R * (dy * 1.8));
+              c.stroke();
+            }
+          });
+        }
+      }
+      break;
+    case "fox":
+      onFace(ctx, H, -0.36, 0, (c) => ellipse(c, 0, 0, R * 0.09, R * 0.065, "#1A1412"));
+      break;
+    case "bear":
+      onFace(ctx, H, -0.34, 0, (c) => {
+        ellipse(c, 0, 0, R * 0.1, R * 0.07, "#3B2618");
+        c.beginPath();
+        c.moveTo(0, R * 0.06);
+        c.lineTo(0, R * 0.14);
+        c.lineWidth = lw;
+        c.strokeStyle = "#3B2618";
+        c.stroke();
+      });
+      break;
+    case "panda":
+      onFace(ctx, H, -0.36, 0, (c) => ellipse(c, 0, 0, R * 0.08, R * 0.06, "#2E2E34"));
+      break;
+    default: break;
+  }
+}
+
+/**
+ * Local change: Hoot, the app's mascot, is an owl under whatever he wears:
+ * tufts behind (hidden by a hat), facial discs under the eyes, a beak in front.
+ * An animal outfit gives him its own face instead. `layer` is where the engine
+ * is in its drawing; `ctx` is in body space like the other layers.
+ */
+export function drawOwlBase(ctx: Ctx, H: Head, layer: "behind" | "under" | "front", outfit: Outfit) {
+  if (ANIMALS.has(outfit)) return;
+  ctx.save();
+  if (layer === "behind") {
+    if (!HATS.has(outfit) && outfit !== "bunnyEars") animalBehind(ctx, "owl", H);
+  } else if (layer === "under") {
+    ctx.clip(bodyOutline(H.rx, H.ry));
+    animalUnderEyes(ctx, "owl", H);
+  } else if (outfit !== "pumpkin") {
+    animalFront(ctx, "owl", H, H.R < SIMPLIFY_BELOW_R);
+  }
+  ctx.restore();
+}
+
+/**
+ * Local change: the layer between Mochi's body and his eyes, for the animals'
+ * face markings. `ctx` is in body space like the other layers.
+ */
+export function drawOutfitUnderEyes(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitState) {
+  if (!ANIMALS.has(outfit)) return;
+  const alpha = layerAlpha(st);
+  if (alpha <= 0.005) return;
+  const body = bodyOutline(H.rx, H.ry);
+  withLayer(ctx, alpha, (l) => {
+    l.clip(body);
+    animalUnderEyes(l, outfit, H);
+  });
+}
+
 // ── Layers and transitions ────────────────────────────────────────────────────
 
 let scratch: HTMLCanvasElement | null = null;
@@ -1028,6 +1278,7 @@ export function drawOutfitBehind(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitSt
   ctx.scale(hatScale, hatScale);
   withLayer(ctx, alpha, (l) => {
     if (outfit === "bunnyEars") bunnyEars(l, H);
+    else if (ANIMALS.has(outfit)) animalBehind(l, outfit, H);
     else if (outfit === "crown") crownPart(l, H, -1, simple);
     else if (outfit === "witchHat") witchHatBack(l, H);
   });
@@ -1045,6 +1296,10 @@ export function drawOutfitFront(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitSta
   const p = st.presence;
   const posP = Ease.back(p);
 
+  if (ANIMALS.has(outfit)) {
+    withLayer(ctx, alpha, (l) => animalFront(l, outfit, H, simple));
+    return;
+  }
   ctx.save();
   if (HATS.has(outfit)) {
     // hats drop onto the head and settle
@@ -1093,6 +1348,7 @@ function iconMochi(ctx: Ctx, size: number, outfit: Outfit) {
   ctx.fill(body);
   ctx.fillStyle = rad(ctx, H.rx * 0.34, -H.ry * 0.46, 0, R * 0.42, [[0, "rgba(255,255,255,0.55)"], [1, "rgba(255,255,255,0)"]]);
   ctx.fill(body);
+  drawOutfitUnderEyes(ctx, outfit, H, st);
   ctx.save();
   ctx.clip(body);
   ctx.fillStyle = INK;

@@ -146,6 +146,18 @@ export interface Settings {
    */
   mochiOutfit: string;
   /**
+   * Local change: the outfit of every other pill's Mochi, by pill ID (same
+   * values as `mochiOutfit`, which stays the main pill's). Read it through
+   * mochi/wardrobe.ts's pillOutfit; a pill not in it wears nothing.
+   */
+  pillOutfits: Record<string, string>;
+  /** Local change: the island's look (core/look.ts): "black" or "accent", 0/33/66/100, acrylic. */
+  islandBackground: string;
+  islandOpacity: number;
+  islandAcrylic: boolean;
+  /** Local change: hide the island over a full-screen app such as a game (src-tauri/src/fullscreen.rs). */
+  hideOverFullscreen: boolean;
+  /**
    * A colour of the user's own for a pill's Mochi, by pill ID ("#RRGGBB").
    * Empty means the catalog's colours; read it through core/pill-colors.ts.
    * Same key and values as the Mac's "pillColors".
@@ -203,6 +215,11 @@ export const DEFAULT_SETTINGS: Settings = {
   customUrl: "",
   shortcuts: {},
   mochiOutfit: DEFAULT_OUTFIT,
+  pillOutfits: {},
+  islandBackground: "black",
+  islandOpacity: 100,
+  islandAcrylic: false,
+  hideOverFullscreen: true,
   pillColors: {},
   language: "",
 };

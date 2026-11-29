@@ -2,7 +2,13 @@
 // Each canvas owns a BotEngine; the island's frame loop ticks every live one.
 
 import { BotEngine, hexToRGB } from "./engine";
-import type { AgentTask } from "../core/state";
+import { State, type AgentTask } from "../core/state";
+import { pillOutfit, resolveOutfit, type Outfit } from "./wardrobe";
+
+/** Local change: what pill `taskId`'s mini wears, the season resolved. */
+function miniOutfit(taskId: string): Outfit {
+  return resolveOutfit(pillOutfit(State.settings, taskId, State.mainPillId), new Date());
+}
 
 interface MiniBot {
   canvas: HTMLCanvasElement;
@@ -43,6 +49,7 @@ export function createMiniBot(task: AgentTask, bodySize: number, dancing?: () =>
   engine.isMini = true;
   engine.bodyColor = hexToRGB(task.color);
   engine.setState(task.state, true);
+  engine.setOutfit(miniOutfit(task.id), false);
   if (task.emote) engine.setPermanentEmote(task.emote);
   if (task.miniEye) {
     engine.permanentEye = task.miniEye;
@@ -71,6 +78,7 @@ export function syncMiniBotStates(tasks: AgentTask[]) {
     if (!task) continue;
     mb.engine.setState(task.state);
     mb.engine.bodyColor = hexToRGB(task.color);
+    mb.engine.setOutfit(miniOutfit(task.id));
   }
 }
 

@@ -80,6 +80,26 @@ body {
   will-change: width, height, transform;
 }
 
+/* Local change: on a light background (core/look.ts) what is drawn straight on
+   the island turns dark. The cards inside keep their own dark backgrounds. */
+#island[data-light] .tab,
+#island[data-light] .header-actions button,
+#island[data-light] #island-closed,
+#island[data-light] #island-clock {
+  color: rgba(0, 0, 0, 0.62);
+}
+
+#island[data-light] .tab.on,
+#island[data-light] .header-actions button.on {
+  color: #000;
+  background: rgba(0, 0, 0, 0.1);
+}
+
+#island[data-light] .tab:hover {
+  color: #000;
+  background: rgba(0, 0, 0, 0.08);
+}
+
 #island-clip {
   position: absolute;
   inset: 0;
@@ -1320,6 +1340,20 @@ input[type="range"]::-webkit-slider-thumb {
   display: none;
 }
 
+/* Local change: the saved chats list, shown like the picker. */
+.chat-body.picking .picker.history {
+  display: none;
+}
+
+.chat-body.history-open .picker.history {
+  display: flex;
+}
+
+.chat-body.history-open .chat-log,
+.chat-body.history-open .chip-row {
+  display: none;
+}
+
 .picker-chips {
   display: flex;
   flex-wrap: wrap;
@@ -2537,6 +2571,10 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
+  /* Local change: past two rows the grid scrolls inside the card. */
+  max-height: 70px;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .wardrobe-item {

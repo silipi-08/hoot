@@ -133,8 +133,38 @@ thread_local! {
     static TEST_LANG: std::cell::Cell<&'static str> = const { std::cell::Cell::new("en") };
 }
 
+/// Local change: the app and its mascot are called Hoot on screen, as in the
+/// front end (src/i18n/i18n.ts `brand`). Files, settings, the install and the
+/// "OK Coucou" wake word keep the old name. Turkish suffixes follow the new
+/// word's last sound. Applied before the variables go in.
+pub fn brand(text: &str) -> String {
+    if !text.contains("Coucou") && !text.contains("Mochi") {
+        return text.to_string();
+    }
+    const KEEP: &str = "OK Coucou";
+    const HOLD: &str = "\u{1}WAKE\u{1}";
+    let mut out = text.replace(KEEP, HOLD);
+    for (from, to) in [
+        ("Coucou'nun", "Hoot'un"),
+        ("Mochi'nin", "Hoot'un"),
+        ("Coucou'yu", "Hoot'u"),
+        ("Mochi'yi", "Hoot'u"),
+        ("Coucou'ya", "Hoot'a"),
+        ("Mochi'ye", "Hoot'a"),
+        ("Coucou'dan", "Hoot'tan"),
+        ("Mochi'den", "Hoot'tan"),
+        ("Coucou'da", "Hoot'ta"),
+        ("Mochi'de", "Hoot'ta"),
+        ("Coucou", "Hoot"),
+        ("Mochi", "Hoot"),
+    ] {
+        out = out.replace(from, to);
+    }
+    out.replace(HOLD, KEEP)
+}
+
 fn interpolate(text: &str, vars: &[(&str, &str)]) -> String {
-    let mut out = text.to_string();
+    let mut out = brand(text);
     for (name, value) in vars {
         out = out.replace(&format!("{{{name}}}"), value);
     }
@@ -237,6 +267,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_app_is_called_hoot_on_screen_and_the_wake_word_keeps_its_name() {
+        assert_eq!(brand("Open Coucou"), "Open Hoot");
+        assert_eq!(brand("Coucou'yu aç"), "Hoot'u aç");
+        assert_eq!(brand("Mochi'nin sesi, Coucou'ya git"), "Hoot'un sesi, Hoot'a git");
+        assert_eq!(brand("Say OK Coucou"), "Say OK Coucou");
+        assert_eq!(tf("Update Coucou to {version}…", &[("version", "Coucou 2")]), "Update Hoot to Coucou 2…");
+    }
+
+    #[test]
     fn resolves_like_the_webview() {
         let sys = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(resolve("fr", &sys(&["ru"])), "fr");
@@ -254,7 +293,8 @@ mod tests {
         // From the Mac's catalog.
         assert_eq!(t("Allow"), "Autoriser");
         // From extra.json.
-        assert_eq!(t("Open Coucou"), "Ouvrir Coucou");
+        // Local change: shown as Hoot (brand).
+        assert_eq!(t("Open Coucou"), "Ouvrir Hoot");
         assert_eq!(t("A string nobody translated"), "A string nobody translated");
         assert_eq!(tf("Open {name}", &[("name", "Vercel")]), "Ouvrir Vercel");
         set_for_test("en");
