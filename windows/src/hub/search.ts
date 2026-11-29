@@ -125,7 +125,7 @@ export const SETTINGS_ENTRIES: SettingsSearchEntry[] = [
   { id: "agents.opencode", page: "agents", title: "plugin.opencode.title", terms: [] },
   { id: "agents.amp", page: "agents", title: "plugin.amp.title", terms: [] },
   { id: "agents.hermes", page: "agents", title: "plugin.hermes.title", terms: ["plugin.hermes.approvals"] },
-  { id: "agents.plan", page: "agents", title: "plan.title", terms: ["plan.show-in-notch", "Show Codex plan in the notch"] },
+  { id: "agents.plan", page: "agents", title: "plan.title", terms: ["plan.show-in-notch", "Show Antigravity plan in the notch", "Show Codex plan in the notch"] },
   { id: "chat.subscriptions", page: "chat", title: "chat.subscriptions.title", terms: ["chat.subscriptions.use"] },
   { id: "chat.anthropic", page: "chat", title: "chat.anthropic-api.title", terms: ["chat.model", "Anthropic", "Claude"] },
   { id: "chat.others", page: "chat", title: "chat.other-providers.title", terms: ["Google AI", "OpenAI", "DeepSeek", "Gemini"] },

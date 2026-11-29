@@ -31,6 +31,17 @@ export interface CodexPlanUsage extends PlanUsage {
   planType?: string;
 }
 
+export interface AgyQuotaBucket {
+  key: string;
+  window: PlanWindow;
+  weekly: boolean;
+}
+
+export interface AgyPlanUsage extends PlanUsage {
+  planTier?: string;
+  buckets?: AgyQuotaBucket[];
+}
+
 import { dayMonth, t, weekdayShort } from "../i18n/i18n";
 
 const DAY_MS = 86_400_000;
@@ -38,10 +49,13 @@ const DAY_MS = 86_400_000;
 /** Every user-visible string of the gauges, in the current language (src/i18n). */
 export const PLAN_TEXT = {
   get claudeTitle() { return t("Claude plan"); },
+  get agyTitle() { return t("Antigravity plan"); },
   get codexTitle() { return t("Codex plan"); },
   get claudePillTitle() { return t("Claude plan usage"); },
+  get agyPillTitle() { return t("Antigravity plan usage"); },
   get codexPillTitle() { return t("Codex plan usage"); },
   get waiting() { return t("Waiting for a response from Claude Code"); },
+  get waitingAgy() { return t("Waiting for a response from Antigravity CLI"); },
   get askingCodex() { return t("Asking Codex…"); },
   get justNow() { return t("just now"); },
   minAgo: (n: number) => t("{n} min ago", { n }),
@@ -125,14 +139,82 @@ export function parseCodexPlan(result: unknown, now = Date.now()): CodexPlanUsag
   return usage.fiveHour || usage.sevenDay ? usage : null;
 }
 
+// ── Antigravity ───────────────────────────────────────────────────────────────
+
+/**
+ * Antigravity CLI statusLine `quota` buckets: each bucket carries
+ * `remaining_fraction` (0..1) and `reset_time` (ISO UTC) or `reset_in_seconds`.
+ */
+export function parseAgyPlan(quota: unknown, planTier?: unknown, now = Date.now()): AgyPlanUsage | null {
+  const q = asObj(quota);
+  if (!q) return null;
+  const buckets: AgyQuotaBucket[] = [];
+  for (const [key, raw] of Object.entries(q)) {
+    const b = asObj(raw);
+    if (!b || !isNum(b.remaining_fraction)) continue;
+    const frac = b.remaining_fraction;
+    if (frac < -0.1 || frac > 1.1) continue;
+    const clampedFrac = Math.min(1, Math.max(0, frac));
+    const usedPct = Math.min(100, Math.max(0, (1 - clampedFrac) * 100));
+
+    let resetsAt: number | null = null;
+    if (typeof b.reset_time === "string" && b.reset_time) {
+      const ms = Date.parse(b.reset_time);
+      if (Number.isFinite(ms) && ms > 0 && ms <= now + 400 * DAY_MS) {
+        resetsAt = ms;
+      }
+    }
+    if (resetsAt == null && isNum(b.reset_in_seconds) && b.reset_in_seconds >= 0 && b.reset_in_seconds <= 400 * 86_400) {
+      resetsAt = now + b.reset_in_seconds * 1000;
+    }
+    if (resetsAt == null) continue;
+
+    const weekly = /week|7d|seven/i.test(key) || (!/5h|5_?hour|five/i.test(key) && resetsAt - now > DAY_MS);
+    buckets.push({ key, window: { usedPct, resetsAt }, weekly });
+  }
+  if (buckets.length === 0) return null;
+
+  buckets.sort((a, b) => {
+    if (a.weekly !== b.weekly) return a.weekly ? 1 : -1;
+    return a.key.localeCompare(b.key);
+  });
+
+  const pickBest = (list: AgyQuotaBucket[]): PlanWindow | undefined => {
+    if (list.length === 0) return undefined;
+    const sorted = [...list].sort((a, b) => {
+      const diff = effectivePct(b.window, now) - effectivePct(a.window, now);
+      if (Math.abs(diff) > 1e-6) return diff;
+      const aGem = /gemini/i.test(a.key) ? 0 : 1;
+      const bGem = /gemini/i.test(b.key) ? 0 : 1;
+      if (aGem !== bGem) return aGem - bGem;
+      return a.key.localeCompare(b.key);
+    });
+    return sorted[0].window;
+  };
+
+  const usage: AgyPlanUsage = { updatedAt: now, buckets };
+  const fiveHour = pickBest(buckets.filter((b) => !b.weekly));
+  const sevenDay = pickBest(buckets.filter((b) => b.weekly));
+  if (fiveHour) usage.fiveHour = fiveHour;
+  if (sevenDay) usage.sevenDay = sevenDay;
+  if (typeof planTier === "string" && planTier.trim()) usage.planTier = planTier.trim();
+  return usage;
+}
+
 // ── Shared ────────────────────────────────────────────────────────────────────
 
 /** What to show for a window: 0 once its reset time has passed. */
 export const effectivePct = (w: PlanWindow, now = Date.now()): number => (w.resetsAt <= now ? 0 : w.usedPct);
 
-/** The higher of the two effective percentages; null when there are no windows. */
-export function dominantPct(u: PlanUsage | null | undefined, now = Date.now()): number | null {
-  const pcts = [u?.fiveHour, u?.sevenDay].filter((w): w is PlanWindow => !!w).map((w) => effectivePct(w, now));
+/** The higher of the windows; null when there are no windows. */
+export function dominantPct(
+  u: (PlanUsage & { buckets?: AgyQuotaBucket[] }) | null | undefined,
+  now = Date.now(),
+): number | null {
+  const windows = [u?.fiveHour, u?.sevenDay, ...(u?.buckets?.map((b) => b.window) ?? [])].filter(
+    (w): w is PlanWindow => !!w,
+  );
+  const pcts = windows.map((w) => effectivePct(w, now));
   return pcts.length ? Math.max(...pcts) : null;
 }
 
@@ -144,8 +226,12 @@ export function planColor(pct: number | null): string {
   return "#F4505E";
 }
 
-/** "Claude 73%" / "Codex 12%" on the pill; "Claude —" while there are no numbers. */
-export function pillLabel(name: "Claude" | "Codex", u: PlanUsage | null | undefined, now = Date.now()): string {
+/** "Claude 73%" / "Codex 12%" / "Antigravity 14%" on the pill; "Name —" while there are no numbers. */
+export function pillLabel(
+  name: "Claude" | "Codex" | "Antigravity",
+  u: (PlanUsage & { buckets?: AgyQuotaBucket[] }) | null | undefined,
+  now = Date.now(),
+): string {
   const pct = dominantPct(u, now);
   return pct == null ? `${name} ${PLAN_TEXT.none}` : `${name} ${Math.round(pct)}%`;
 }
@@ -174,6 +260,12 @@ export function resetLabel(w: PlanWindow, weekly: boolean, now = Date.now()): st
 /** The Claude card's subtitle. */
 export function claudeSubtitle(u: PlanUsage | null, now = Date.now()): string {
   return u ? ageLabel(u.updatedAt, now) : PLAN_TEXT.waiting;
+}
+
+/** The Antigravity card's subtitle: "Pro · 3 min ago". */
+export function agySubtitle(u: AgyPlanUsage | null, now = Date.now()): string {
+  if (!u) return PLAN_TEXT.waitingAgy;
+  return (u.planTier ? `${u.planTier} · ` : "") + ageLabel(u.updatedAt, now);
 }
 
 /** The Codex card's subtitle: "plus · 3 min ago". */
@@ -218,6 +310,41 @@ export function restorePlanUsage(raw: string | null): PlanUsage | null {
     if (fh) usage.fiveHour = fh;
     if (sd) usage.sevenDay = sd;
     return fh || sd ? usage : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A stored Antigravity usage, if it still looks like one. */
+export function restoreAgyPlanUsage(raw: string | null): AgyPlanUsage | null {
+  if (!raw) return null;
+  try {
+    const v = asObj(JSON.parse(raw));
+    if (!v || !isNum(v.updatedAt)) return null;
+    const win = (w: unknown): PlanWindow | undefined => {
+      const o = asObj(w);
+      return o && isNum(o.usedPct) && isNum(o.resetsAt) && o.usedPct >= 0 && o.usedPct <= 100
+        ? { usedPct: o.usedPct, resetsAt: o.resetsAt }
+        : undefined;
+    };
+    const usage: AgyPlanUsage = { updatedAt: v.updatedAt };
+    const fh = win(v.fiveHour);
+    const sd = win(v.sevenDay);
+    if (fh) usage.fiveHour = fh;
+    if (sd) usage.sevenDay = sd;
+    if (typeof v.planTier === "string" && v.planTier.trim()) usage.planTier = v.planTier.trim();
+    if (Array.isArray(v.buckets)) {
+      const buckets: AgyQuotaBucket[] = [];
+      for (const rawBucket of v.buckets) {
+        const b = asObj(rawBucket);
+        const w = win(b?.window);
+        if (b && typeof b.key === "string" && b.key && typeof b.weekly === "boolean" && w) {
+          buckets.push({ key: b.key, window: w, weekly: b.weekly });
+        }
+      }
+      if (buckets.length > 0) usage.buckets = buckets;
+    }
+    return fh || sd || usage.buckets?.length ? usage : null;
   } catch {
     return null;
   }

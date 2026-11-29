@@ -113,6 +113,18 @@ const STATUS_LINE_CHANGE: Change = {
     : t("Done. The numbers appear after the next reply of a Claude Code session."),
 };
 
+const AGY_STATUS_LINE_CHANGE: Change = {
+  preview: Bridge.agyStatusLinePreview,
+  apply: Bridge.agyStatusLineApply,
+  get installText() { return t("This is exactly what will change: only the status line in Antigravity CLI's settings.json. If you already have one it keeps working, Coucou's relay runs it for you."); },
+  get removeText() { return t("This puts your previous status line back, or removes the entry if there was none."); },
+  get installButton() { return t("Back up and write"); },
+  get removeButton() { return t("Back up and remove"); },
+  done: (backup) => backup
+    ? t("Done. Previous settings saved as {backup}. The numbers appear after the next update of an Antigravity CLI session.", { backup })
+    : t("Done. The numbers appear after the next update of an Antigravity CLI session."),
+};
+
 /**
  * Shows the diff of a change in `body` and writes it only after an explicit
  * click, and only if settings.json still matches the diff that was shown.
@@ -272,6 +284,9 @@ const PLAN_SETTINGS_TEXT = {
   get claudeCli() { return t("The numbers come from the Claude Code command-line tool. The Claude desktop app does not report them, so the gauge stays empty if you only use the desktop app."); },
   get showClaude() { return t("Show in notch"); },
   get showClaudeCompact() { return t("Show in compact island"); },
+  get agy() { return t("Shows your Antigravity plan usage in the island's header. Coucou adds a status line relay in ~/.gemini/antigravity-cli/settings.json. If you already have a status line, it keeps working as before."); },
+  get agyCli() { return t("The numbers come from the Antigravity command-line tool (agy)."); },
+  get showAgy() { return t("Show Antigravity plan in the notch"); },
   get codex() { return t("Shows your Codex plan usage (weekly limit and free resets left) in the island's header. Coucou asks the Codex CLI (codex app-server) when the pill shows; nothing is installed. Codex must be signed in with ChatGPT."); },
   get showCodex() { return t("Show Codex plan in the notch"); },
 };
@@ -288,10 +303,14 @@ function planSection(status: HookStatus): HTMLElement {
     const fresh = await Bridge.hooksStatus();
     if (fresh) Object.assign(status, fresh);
     settings.planRelayInstalled = status.planRelayInstalled;
+    settings.agyPlanRelayInstalled = status.agyPlanRelayInstalled;
     // Cancelled or failed: a switch that was waiting for the install falls back.
     if (!status.planRelayInstalled) {
       settings.showPlanInNotch = false;
       settings.showPlanInCompactIsland = false;
+    }
+    if (!status.agyPlanRelayInstalled) {
+      settings.showAgyPlanInNotch = false;
     }
     redraw();
   };
@@ -329,6 +348,21 @@ function planSection(status: HookStatus): HTMLElement {
         });
       }
     });
+    const swAgy = toggle(settings.showAgyPlanInNotch, (on) => {
+      if (!on) {
+        settings.showAgyPlanInNotch = false;
+        void save();
+      } else if (status.agyPlanRelayInstalled) {
+        settings.showAgyPlanInNotch = true;
+        void save();
+      } else {
+        void reviewChange(body, AGY_STATUS_LINE_CHANGE, true, () => void rebuild(), () => {
+          settings.agyPlanRelayInstalled = true;
+          settings.showAgyPlanInNotch = true;
+          void save().then(rebuild);
+        });
+      }
+    });
     body.append(
       h("div", {
         class: "hint",
@@ -351,6 +385,25 @@ function planSection(status: HookStatus): HTMLElement {
               class: "primary",
               text: t("Install relay…"),
               onclick: () => void reviewChange(body, STATUS_LINE_CHANGE, true, redraw, () => void rebuild()),
+            }),
+      ),
+      h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.agy }),
+      h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.agyCli }),
+      h("div", { class: "row" }, h("label", { text: PLAN_SETTINGS_TEXT.showAgy }), swAgy),
+      h("div", { class: "row" },
+        h("label", { text: t("Antigravity relay") }),
+        statusDot(status.agyPlanRelayInstalled),
+        h("span", { class: "hint", text: status.agyPlanRelayInstalled ? t("installed") : t("not installed") }),
+        status.agyPlanRelayInstalled
+          ? h("button", {
+              class: "danger",
+              text: t("Uninstall relay…"),
+              onclick: () => void reviewChange(body, AGY_STATUS_LINE_CHANGE, false, redraw, () => void rebuild()),
+            })
+          : h("button", {
+              class: "primary",
+              text: t("Install relay…"),
+              onclick: () => void reviewChange(body, AGY_STATUS_LINE_CHANGE, true, redraw, () => void rebuild()),
             }),
       ),
       // Codex: nothing to install, Coucou asks the Codex CLI when the pill shows.
@@ -1541,7 +1594,7 @@ let notchPage: PageId = "general";
 /** Reads what the sections of the Notch page show and draws them. */
 async function render() {
   const status = (await Bridge.hooksStatus()) ?? {
-    installed: false, planRelayInstalled: false, settingsPath: "", hookPath: "", hookReady: false,
+    installed: false, planRelayInstalled: false, agyPlanRelayInstalled: false, settingsPath: "", hookPath: "", hookReady: false,
   };
   const agents = await Bridge.agentHooksList();
 

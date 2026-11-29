@@ -11,14 +11,16 @@
 
 import { Bridge } from "../core/bridge";
 import {
-  PLAN_TEXT, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct,
+  PLAN_TEXT, agySubtitle, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct,
   effectivePct, parseCodexPlan, pillLabel, planColor, resetLabel,
-  type CodexPlanUsage, type PlanUsage, type PlanWindow,
+  type AgyPlanUsage, type CodexPlanUsage, type PlanUsage, type PlanWindow,
 } from "../core/plan";
 import { State } from "../core/state";
 import { clear, dot, h, svg } from "./dom";
 import { ICONS } from "./icons";
 import { language, tl } from "../i18n/i18n";
+
+export type PlanKind = "claude" | "codex" | "antigravity";
 
 /** The Claude pill is in the header: overview, turned on, relay in. */
 export function claudePillVisible(): boolean {
@@ -32,25 +34,35 @@ export function claudeCompactPillVisible(): boolean {
   return State.mode === "compact" && s.showPlanInCompactIsland && s.planRelayInstalled;
 }
 
+/** The Antigravity pill is in the header: overview, turned on, relay in. */
+export function agyPillVisible(): boolean {
+  const s = State.settings;
+  return State.view === "overview" && s.showAgyPlanInNotch && s.agyPlanRelayInstalled;
+}
+
 /** The Codex pill is in the header: overview, turned on (nothing to install). */
 export function codexPillVisible(): boolean {
   return State.view === "overview" && State.settings.showCodexPlanInNotch;
 }
 
-/** A plan card is open and either of its pills (header or compact) is enabled. */
+/** A plan card is open and its pill (header or compact) is enabled. */
 export function planCardOpen(): boolean {
   if (!State.showingPlanDetail) return false;
-  if (State.planDetailIsCodex) return codexPillVisible();
+  if (State.planDetailKind === "codex") return codexPillVisible();
+  if (State.planDetailKind === "antigravity") return agyPillVisible();
   const s = State.settings;
   return State.view === "overview" && (s.showPlanInNotch || s.showPlanInCompactIsland) && s.planRelayInstalled;
 }
 
 const claudeColor = (now = Date.now()) => planColor(dominantPct(State.planUsage, now));
+const agyColor = (now = Date.now()) => planColor(dominantPct(State.agyPlanUsage, now));
 const codexColor = (now = Date.now()) => planColor(dominantPct(State.codexPlanUsage, now));
 
 /** The colour of the open card's plan, which Mochi wears while it is open. */
 export function openPlanColor(): string {
-  return State.planDetailIsCodex ? codexColor() : claudeColor();
+  if (State.planDetailKind === "codex") return codexColor();
+  if (State.planDetailKind === "antigravity") return agyColor();
+  return claudeColor();
 }
 
 /** Closes the plan card (view, mode or focus changed). */
@@ -58,31 +70,61 @@ export function closePlanCard(): void {
   State.showingPlanDetail = false;
 }
 
-// ── Claude numbers ────────────────────────────────────────────────────────────
+// ── Claude & Antigravity numbers ──────────────────────────────────────────────
 
 const STORE_KEY = "coucou.claudePlanUsage";
+const AGY_STORE_KEY = "coucou.agyPlanUsage";
 
-/** New numbers from the status line; kept so they survive a restart, as on the Mac. */
-export function setClaudePlanUsage(usage: PlanUsage): void {
-  const prev = State.planUsage;
-  const same = JSON.stringify([prev?.fiveHour, prev?.sevenDay]) === JSON.stringify([usage.fiveHour, usage.sevenDay]);
-  State.planUsage = usage;
+function setStoredUsage<T extends PlanUsage>(
+  current: T | null,
+  next: T,
+  storeKey: string,
+  assign: (u: T) => void,
+  extraSame = true,
+): void {
+  const same = extraSame && JSON.stringify([current?.fiveHour, current?.sevenDay]) === JSON.stringify([next.fiveHour, next.sevenDay]);
+  assign(next);
   if (!same) {
     try {
-      window.localStorage?.setItem(STORE_KEY, JSON.stringify(usage));
+      window.localStorage?.setItem(storeKey, JSON.stringify(next));
     } catch {
       // Storage off or full: the numbers just will not outlive this run.
     }
   }
-  // The relay calls in with every Claude Code update: a hidden island is only
+  // The relay calls in with every CLI update: a hidden island is only
   // woken when the numbers actually moved.
   if (!same || State.mode === "expanded") State.notify();
+}
+
+/** New numbers from the status line; kept so they survive a restart, as on the Mac. */
+export function setClaudePlanUsage(usage: PlanUsage): void {
+  setStoredUsage(State.planUsage, usage, STORE_KEY, (u) => {
+    State.planUsage = u;
+  });
+}
+
+/** New numbers from Antigravity CLI's status line; kept so they survive a restart. */
+export function setAgyPlanUsage(usage: AgyPlanUsage): void {
+  const prev = State.agyPlanUsage;
+  const sameBuckets = JSON.stringify([prev?.planTier, prev?.buckets]) === JSON.stringify([usage.planTier, usage.buckets]);
+  setStoredUsage(prev, usage, AGY_STORE_KEY, (u) => {
+    State.agyPlanUsage = u;
+  }, sameBuckets);
 }
 
 /** The last numbers seen, if any were kept. */
 export function storedClaudePlanUsage(): string | null {
   try {
     return window.localStorage?.getItem(STORE_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The last Antigravity numbers seen, if any were kept. */
+export function storedAgyPlanUsage(): string | null {
+  try {
+    return window.localStorage?.getItem(AGY_STORE_KEY) ?? null;
   } catch {
     return null;
   }
@@ -121,31 +163,41 @@ export interface PlanPill {
 }
 
 /** One pill: colour dot and label, lit while hovered or while its card is open. */
-export function buildPlanPill(codex: boolean): PlanPill {
+export function buildPlanPill(kindArg: PlanKind | boolean): PlanPill {
+  const kind: PlanKind = typeof kindArg === "boolean" ? (kindArg ? "codex" : "claude") : kindArg;
   const label = h("span", { class: "plan-pill-label" });
   const dotEl = h("i", { class: "plan-pill-dot" });
-  const isOpen = () => State.showingPlanDetail && State.planDetailIsCodex === codex;
+  const isOpen = () => State.showingPlanDetail && State.planDetailKind === kind;
+  const title =
+    kind === "codex"
+      ? tl("Codex plan usage")
+      : kind === "antigravity"
+        ? tl("Antigravity plan usage")
+        : tl("Claude plan usage");
   const el = h("button", {
     class: "plan-pill",
-    title: codex ? tl("Codex plan usage") : tl("Claude plan usage"),
+    title,
     onclick: () => {
       const open = isOpen();
-      State.planDetailIsCodex = codex;
+      State.planDetailKind = kind;
       State.showingPlanDetail = !open;
-      if (codex) refreshCodexPlanUsage();
+      if (kind === "codex") refreshCodexPlanUsage();
       State.notify();
     },
   }, dotEl, label);
   return {
     el,
     sync() {
-      const color = codex ? codexColor() : claudeColor();
+      const color = kind === "codex" ? codexColor() : kind === "antigravity" ? agyColor() : claudeColor();
       el.style.setProperty("--plan", color);
       el.classList.toggle("active", isOpen());
       dotEl.style.background = color;
-      label.textContent = codex
-        ? pillLabel("Codex", State.codexPlanUsage)
-        : pillLabel("Claude", State.planUsage);
+      label.textContent =
+        kind === "codex"
+          ? pillLabel("Codex", State.codexPlanUsage)
+          : kind === "antigravity"
+            ? pillLabel("Antigravity", State.agyPlanUsage)
+            : pillLabel("Claude", State.planUsage);
     },
   };
 }
@@ -179,6 +231,15 @@ function head(color: string, title: string, subtitle: string): HTMLElement {
   );
 }
 
+/** Concise row label for an Antigravity quota bucket key. */
+function agyBucketLabel(key: string, weekly: boolean): string {
+  const stripped = key.replace(/[-_](weekly|5h|5_?hour|7d|five|seven)$/i, "").trim();
+  if (!stripped || /^(5h|5_?hour|five|weekly|week|7d|seven|default)$/i.test(stripped)) {
+    return weekly ? PLAN_TEXT.week : PLAN_TEXT.fiveHours;
+  }
+  return stripped.charAt(0).toUpperCase() + stripped.slice(1);
+}
+
 /** The card that stands in for the overview's left card while a pill is open. */
 export class PlanCard {
   readonly el = h("div", { class: "plan-card" });
@@ -186,13 +247,19 @@ export class PlanCard {
 
   /** Re-renders when the numbers change, or every 30 s for the countdowns. */
   sync(now = Date.now()) {
-    const codex = State.planDetailIsCodex;
-    const u = codex ? State.codexPlanUsage : State.planUsage;
-    const key = `${language()}|${codex}|${JSON.stringify(u)}|${Math.floor(now / 30_000)}`;
+    const kind = State.planDetailKind;
+    const u =
+      kind === "codex"
+        ? State.codexPlanUsage
+        : kind === "antigravity"
+          ? State.agyPlanUsage
+          : State.planUsage;
+    const key = `${language()}|${kind}|${JSON.stringify(u)}|${Math.floor(now / 30_000)}`;
     if (key === this.key) return;
     this.key = key;
     clear(this.el);
-    if (codex) this.drawCodex(State.codexPlanUsage, now);
+    if (kind === "codex") this.drawCodex(State.codexPlanUsage, now);
+    else if (kind === "antigravity") this.drawAgy(State.agyPlanUsage, now);
     else this.drawClaude(State.planUsage, now);
   }
 
@@ -204,6 +271,27 @@ export class PlanCard {
         gaugeRow(PLAN_TEXT.week, u?.sevenDay, true, now),
       ),
     );
+  }
+
+  private drawAgy(u: AgyPlanUsage | null, now: number) {
+    const rows = h("div", { class: "plan-rows" });
+    const buckets = u?.buckets ?? [];
+    const fiveCount = buckets.filter((b) => !b.weekly).length;
+    const weekCount = buckets.filter((b) => b.weekly).length;
+    if (buckets.length === 0) {
+      rows.append(
+        gaugeRow(PLAN_TEXT.fiveHours, u?.fiveHour, false, now),
+        gaugeRow(PLAN_TEXT.week, u?.sevenDay, true, now),
+      );
+    } else if (fiveCount <= 1 && weekCount <= 1) {
+      if (u?.fiveHour) rows.append(gaugeRow(PLAN_TEXT.fiveHours, u.fiveHour, false, now));
+      if (u?.sevenDay) rows.append(gaugeRow(PLAN_TEXT.week, u.sevenDay, true, now));
+    } else {
+      for (const b of buckets.slice(0, 3)) {
+        rows.append(gaugeRow(agyBucketLabel(b.key, b.weekly), b.window, b.weekly, now));
+      }
+    }
+    this.el.append(head(agyColor(now), PLAN_TEXT.agyTitle, agySubtitle(u, now)), rows);
   }
 
   private drawCodex(u: CodexPlanUsage | null, now: number) {

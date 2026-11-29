@@ -24,6 +24,7 @@ const {
 const { buildLaunch } = await import("../src/views/launch.ts");
 const { buildSessionDropList } = await import("../src/views/session-drop.ts");
 const { State } = await import("../src/core/state.ts");
+const { setLanguage } = await import("../src/i18n/i18n.ts");
 // The drop card's geometry (USC in src/upload/sequence.ts, which Node can't
 // load as it is: it uses TypeScript parameter properties).
 const USC = { CARD_X: 10, CARD_Y: 42, CARD_W: 620, CARD_H: 124, TEXT_X: 196, REST_X: 140, REST_Y: 104 };
@@ -126,7 +127,7 @@ test("storage that refuses leaves an empty launcher, not an error", () => {
 
 // ── Launch card ───────────────────────────────────────────────────────────────
 
-function card() {
+function card(target = "claude") {
   const did = { launched: 0, hold: [], keyboard: [] };
   const actions = {
     blip() {},
@@ -134,8 +135,8 @@ function card() {
     keyboard: (on) => did.keyboard.push(on),
     launched: () => did.launched++,
   };
-  State.view = "launch";
-  const view = buildLaunch(actions);
+  State.view = target === "antigravity" ? "launchAgy" : "launch";
+  const view = buildLaunch(actions, target);
   view.el.querySelector(".chat-input").value = ""; // a real field starts empty
   view.sync();
   return { view, did, $: (cls) => view.el.querySelector(cls) };
@@ -214,6 +215,33 @@ test("the project menu lists the projects, then Choose a folder…", async () =>
   await flush();
   assert.deepEqual(sent("pick_folder"), [{ start: "/srv/api" }]);
   assert.equal(Launch.folder, "/srv/api");
+});
+
+test("Antigravity launcher calls launch_agy_session and both cards update placeholder on language change", async () => {
+  Launch.projects = ["/srv/site"];
+  Launch.folder = "/srv/site";
+  answers.launch_agy_session = true;
+  const claudeCard = card("claude");
+  const agyCard = card("antigravity");
+
+  assert.equal(claudeCard.$(".launch-title").textContent, "New Claude Code session");
+  assert.equal(agyCard.$(".launch-title").textContent, "New Antigravity session");
+  assert.equal(claudeCard.$(".chat-input").getAttribute("placeholder"), "What should Claude do?");
+  assert.equal(agyCard.$(".chat-input").getAttribute("placeholder"), "What should Antigravity do?");
+
+  setLanguage("tr");
+  try {
+    assert.equal(claudeCard.$(".chat-input").getAttribute("placeholder"), "Claude ne yapsın?");
+    assert.equal(agyCard.$(".chat-input").getAttribute("placeholder"), "Antigravity ne yapsın?");
+  } finally {
+    setLanguage("en");
+  }
+
+  agyCard.$(".chat-input").value = "review PR";
+  agyCard.$(".launch-send").fire("click");
+  await flush();
+  assert.deepEqual(sent("launch_agy_session"), [{ folder: "/srv/site", prompt: "review PR" }]);
+  assert.equal(agyCard.did.launched, 1);
 });
 
 // ── Drop on a session ─────────────────────────────────────────────────────────

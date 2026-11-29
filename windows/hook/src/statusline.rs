@@ -36,18 +36,24 @@ const DRAIN_GRACE: Duration = Duration::from_millis(200);
 
 /// Saved by the app next to this program when the relay took the status line.
 const PREVIOUS_FILE: &str = "statusline-previous.json";
+const AGY_PREVIOUS_FILE: &str = "agy-statusline-previous.json";
 
-pub fn run() -> ! {
+pub fn run(agent: &str) -> ! {
     let mut raw = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut raw);
     if raw.starts_with(&[0xEF, 0xBB, 0xBF]) {
         raw.drain(..3);
     }
 
+    let is_agy = agent == "antigravity";
+
     // The limits go on in the background, never delaying the status line.
     let sent = serde_json::from_slice::<serde_json::Value>(&raw)
         .ok()
-        .and_then(|v| payload(v.as_object()?))
+        .and_then(|v| {
+            let map = v.as_object()?;
+            if is_agy { agy_payload(map) } else { payload(map) }
+        })
         .map(|line| {
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
@@ -56,8 +62,10 @@ pub fn run() -> ! {
             rx
         });
 
-    if let Some(command) = previous_command() {
-        if let Some(out) = run_previous(&command, &raw, PREVIOUS_BUDGET) {
+    let prev_file = if is_agy { AGY_PREVIOUS_FILE } else { PREVIOUS_FILE };
+    if let Some(command) = previous_command(prev_file) {
+        let runner = if is_agy { agy_shell(&command) } else { shell(&command) };
+        if let Some(out) = runner.and_then(|cmd| run_previous_cmd(cmd, &raw, PREVIOUS_BUDGET)) {
             let mut stdout = std::io::stdout();
             let _ = stdout.write_all(&out);
             let _ = stdout.flush();
@@ -85,17 +93,49 @@ pub fn payload(map: &serde_json::Map<String, serde_json::Value>) -> Option<Strin
     Some(line)
 }
 
+/// The one line the app gets from Antigravity CLI's status line: `quota` buckets
+/// and `plan_tier` only (no cwd, email, transcript_path, etc.).
+pub fn agy_payload(map: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    let quota = map.get("quota").filter(|v| v.is_object())?;
+    let mut value = serde_json::json!({
+        "hook_event_name": "StatusLine",
+        "coucou_agent": "antigravity",
+        "session_id": map.get("session_id").cloned().unwrap_or(serde_json::Value::Null),
+        "quota": quota,
+        "plan_tier": map.get("plan_tier").filter(|v| v.is_string()).cloned().unwrap_or(serde_json::Value::Null),
+    });
+    truncate_strings(&mut value);
+    let mut line = value.to_string();
+    line.push('\n');
+    Some(line)
+}
+
 /// The command of the status line the user had before the relay took its place.
-fn previous_command() -> Option<String> {
+fn previous_command(file: &str) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     let path = exe
         .parent()
         .and_then(|p| p.parent())
-        .map(|p| p.join(PREVIOUS_FILE))
+        .map(|p| p.join(file))
         .filter(|p| p.is_file())
-        .unwrap_or_else(|| exe.with_file_name(PREVIOUS_FILE));
+        .unwrap_or_else(|| exe.with_file_name(file));
     let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     saved.get("command")?.as_str().filter(|c| !c.trim().is_empty()).map(str::to_string)
+}
+
+/// The shell Antigravity CLI runs a status line command with (`cmd /c` on Windows).
+#[cfg(unix)]
+fn agy_shell(command: &str) -> Option<Command> {
+    shell(command)
+}
+
+#[cfg(windows)]
+fn agy_shell(command: &str) -> Option<Command> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut c = Command::new("cmd");
+    c.args(["/C", command]).creation_flags(CREATE_NO_WINDOW);
+    Some(c)
 }
 
 /// The shell Claude Code runs a status line command with.
@@ -173,8 +213,13 @@ fn git_bash_candidates(
 /// Runs `command` through the status line shell with `input` on stdin and
 /// returns what it printed (at most [`MAX_OUTPUT`] bytes), or nothing if it could
 /// not start or ran past `budget` (then it is killed).
+#[cfg_attr(windows, allow(dead_code))]
 pub fn run_previous(command: &str, input: &[u8], budget: Duration) -> Option<Vec<u8>> {
-    let mut child = shell(command)?
+    run_previous_cmd(shell(command)?, input, budget)
+}
+
+fn run_previous_cmd(mut base: Command, input: &[u8], budget: Duration) -> Option<Vec<u8>> {
+    let mut child = base
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -255,6 +300,36 @@ mod tests {
         // API-key users get no rate_limits.
         assert!(payload(serde_json::json!({ "session_id": "s1" }).as_object().unwrap()).is_none());
         assert!(payload(serde_json::json!({ "rate_limits": "x" }).as_object().unwrap()).is_none());
+    }
+
+    #[test]
+    fn antigravity_statusline_keeps_only_quota_tier_and_session() {
+        let input = serde_json::json!({
+            "session_id": "agy-1",
+            "cwd": "/secret/work",
+            "email": "user@example.com",
+            "transcript_path": "/home/me/.gemini/transcript.jsonl",
+            "plan_tier": "Pro",
+            "quota": {
+                "gemini-weekly": {
+                    "remaining_fraction": 0.9378,
+                    "reset_time": "2026-07-06T07:50:32Z",
+                    "reset_in_seconds": 560580
+                }
+            }
+        });
+        let line = agy_payload(input.as_object().unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+        assert_eq!(v["hook_event_name"], "StatusLine");
+        assert_eq!(v["coucou_agent"], "antigravity");
+        assert_eq!(v["session_id"], "agy-1");
+        assert_eq!(v["plan_tier"], "Pro");
+        assert_eq!(v["quota"]["gemini-weekly"]["remaining_fraction"], 0.9378);
+        assert!(v.get("cwd").is_none());
+        assert!(v.get("email").is_none());
+        assert!(v.get("transcript_path").is_none());
+        assert!(agy_payload(serde_json::json!({ "session_id": "agy-1" }).as_object().unwrap()).is_none());
+        assert!(agy_payload(serde_json::json!({ "quota": "bad" }).as_object().unwrap()).is_none());
     }
 
     #[cfg(unix)]

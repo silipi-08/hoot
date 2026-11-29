@@ -277,6 +277,9 @@ export const Bridge = {
    */
   launchSession: (folder: string, prompt: string) => call<boolean>("launch_session", { folder, prompt }),
 
+  /** A new Antigravity CLI session (`agy`) in `folder` with an optional prompt. */
+  launchAgySession: (folder: string, prompt: string) => call<boolean>("launch_agy_session", { folder, prompt }),
+
   /** The system's folder picker, `start` open in it; null when cancelled. */
   pickFolder: (start: string | null) => call<string | null>("pick_folder", { start }),
 
@@ -332,6 +335,11 @@ export const Bridge = {
   /** Same rules as hooksApply: an explicit click, and only for the diff that was shown. */
   statusLineApply: (install: boolean, fingerprint: string) =>
     callOrThrow<string>("status_line_apply", { install, fingerprint }),
+  /** Diff of Antigravity CLI's status line change. */
+  agyStatusLinePreview: (install: boolean) => callOrThrow<HookPreview>("agy_status_line_preview", { install }),
+  /** Writes ~/.gemini/antigravity-cli/settings.json after preview confirmation. */
+  agyStatusLineApply: (install: boolean, fingerprint: string) =>
+    callOrThrow<string>("agy_status_line_apply", { install, fingerprint }),
   /**
    * Asks the Codex CLI (`codex app-server`) for its plan limits, as Codex's
    * /status does. The raw `account/rateLimits/read` result, or null when Codex
@@ -632,6 +640,8 @@ export interface HookStatus {
   installed: boolean;
   /** Coucou's status line relay (plan usage) is the status line in settings.json. */
   planRelayInstalled: boolean;
+  /** Coucou's status line relay is active in Antigravity CLI's settings.json. */
+  agyPlanRelayInstalled: boolean;
   settingsPath: string;
   hookPath: string;
   hookReady: boolean;

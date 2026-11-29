@@ -47,6 +47,8 @@ pub struct HookStatus {
     pub installed: bool,
     /// Coucou's status line relay (plan usage) is the one in settings.json.
     pub plan_relay_installed: bool,
+    /// Coucou's status line relay is active in Antigravity CLI's settings.json.
+    pub agy_plan_relay_installed: bool,
     pub settings_path: String,
     pub hook_path: String,
     pub hook_ready: bool,
@@ -81,8 +83,8 @@ fn claude_dir(config_dir: Option<std::ffi::OsString>, home: &std::path::Path) ->
 /// The settings as they are, or an empty object when we cannot tell. Only for
 /// read-only paths like `status()`, which must never fail loudly; anything that
 /// writes goes through `config_file`, which surfaces the error instead.
-fn read_settings_lossy() -> Value {
-    config_file::read(&settings_path())
+fn read_json_lossy(path: &Path) -> Value {
+    config_file::read(path)
         .ok()
         .and_then(|bytes| config_file::parse_json(bytes.as_deref(), "settings.json").ok())
         .unwrap_or_else(|| json!({}))
@@ -194,7 +196,8 @@ fn edits(install: bool) -> Vec<FileEdit<'static>> {
 // ── Public API ────────────────────────────────────────────────────────────────
 
 pub fn status() -> HookStatus {
-    let current = read_settings_lossy();
+    let current = read_json_lossy(&settings_path());
+    let agy_current = read_json_lossy(&agy_settings_path());
     let installed = current
         .get("hooks")
         .and_then(Value::as_object)
@@ -210,6 +213,7 @@ pub fn status() -> HookStatus {
     HookStatus {
         installed,
         plan_relay_installed: plan_relay_installed(&current),
+        agy_plan_relay_installed: agy_plan_relay_installed(&agy_current),
         settings_path: settings_path().to_string_lossy().to_string(),
         hook_ready: hook_path.exists(),
         hook_path: hook_path.to_string_lossy().to_string(),
@@ -254,14 +258,31 @@ pub fn status_line_previous_path() -> PathBuf {
     settings::local_dir().join("statusline-previous.json")
 }
 
+/// Where Antigravity CLI's own settings live (~/.gemini/antigravity-cli/settings.json).
+pub fn agy_settings_path() -> PathBuf {
+    platform::home_dir().join(".gemini").join("antigravity-cli").join("settings.json")
+}
+
+/// Where the user's own Antigravity status line waits while the relay stands in for it.
+pub fn agy_status_line_previous_path() -> PathBuf {
+    settings::local_dir().join("agy-statusline-previous.json")
+}
+
+fn agy_status_line_command() -> String {
+    agents::relay_command(Shell::Cmd, "--statusline --agent antigravity")
+}
+
 /// Where releases up to 0.5.7 kept it: in bin/, which the uninstaller wipes.
 fn legacy_status_line_previous_path() -> PathBuf {
     settings::hook_exe_path().with_file_name("statusline-previous.json")
 }
 
-fn read_status_line_previous() -> Option<Value> {
-    let bytes = std::fs::read(status_line_previous_path())
-        .or_else(|_| std::fs::read(legacy_status_line_previous_path()))
+fn read_previous_at(path: &Path, legacy: Option<&Path>) -> Option<Value> {
+    let bytes = std::fs::read(path)
+        .or_else(|e| match legacy {
+            Some(l) => std::fs::read(l),
+            None => Err(e),
+        })
         .ok()?;
     serde_json::from_slice::<Value>(&bytes).ok().filter(Value::is_object)
 }
@@ -279,15 +300,35 @@ pub fn plan_relay_installed(settings: &Value) -> bool {
     settings.get("statusLine").is_some_and(status_line_is_ours)
 }
 
+/// True when the `statusLine` in Antigravity CLI's settings.json is Coucou's active relay.
+pub fn agy_plan_relay_installed(settings: &Value) -> bool {
+    settings.get("statusLine").is_some_and(|v| {
+        status_line_is_ours(v) && v.get("enabled").and_then(Value::as_bool) != Some(false)
+    })
+}
+
 /// `statusLine` as it reads after installing or removing the relay. `None`: the
 /// key goes. Installing swaps only `command`, so `padding`, `refreshInterval`
 /// and the rest of the user's status line stay as they were.
-fn status_line_after(existing: Option<&Value>, install: bool, previous: Option<&Value>) -> Option<Value> {
+fn status_line_after_cmd(
+    existing: Option<&Value>,
+    install: bool,
+    previous: Option<&Value>,
+    command: &str,
+    antigravity: bool,
+) -> Option<Value> {
     if install {
+        let had_custom = existing.is_some_and(|v| v.is_object() && !status_line_is_ours(v));
         let mut sl = existing.filter(|v| v.is_object()).cloned().unwrap_or_else(|| json!({}));
         let obj = sl.as_object_mut().expect("an object");
         obj.entry("type").or_insert_with(|| json!("command"));
-        obj.insert("command".into(), json!(hook_command("--statusline")));
+        obj.insert("command".into(), json!(command));
+        if antigravity {
+            obj.insert("enabled".into(), json!(true));
+            if !had_custom && previous.is_none() {
+                obj.entry("stack_with_default").or_insert_with(|| json!(true));
+            }
+        }
         Some(sl)
     } else if existing.is_some_and(status_line_is_ours) {
         previous.cloned()
@@ -296,62 +337,109 @@ fn status_line_after(existing: Option<&Value>, install: bool, previous: Option<&
     }
 }
 
-fn status_line_settings(current: &Value, install: bool, previous: Option<&Value>) -> Result<Value, String> {
+fn status_line_settings_for(
+    current: &Value,
+    install: bool,
+    previous: Option<&Value>,
+    command: &str,
+    antigravity: bool,
+) -> Result<Value, String> {
     let mut root = current.as_object().cloned().unwrap_or_default();
     // A statusLine that is not an object is something we do not understand:
     // refuse rather than replace it.
     if install && root.get("statusLine").is_some_and(|v| !v.is_object()) {
         return Err(unexpected("\"statusLine\""));
     }
-    match status_line_after(root.get("statusLine"), install, previous) {
+    match status_line_after_cmd(root.get("statusLine"), install, previous, command, antigravity) {
         Some(sl) => root.insert("statusLine".into(), sl),
         None => root.remove("statusLine"),
     };
     Ok(Value::Object(root))
 }
 
-fn status_line_edits(install: bool, previous: Option<Value>) -> Vec<FileEdit<'static>> {
+#[cfg_attr(not(test), allow(dead_code))]
+fn status_line_settings(current: &Value, install: bool, previous: Option<&Value>) -> Result<Value, String> {
+    status_line_settings_for(current, install, previous, &hook_command("--statusline"), false)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn agy_status_line_settings(current: &Value, install: bool, previous: Option<&Value>) -> Result<Value, String> {
+    status_line_settings_for(current, install, previous, &agy_status_line_command(), true)
+}
+
+fn status_line_edits_for(
+    path: PathBuf,
+    install: bool,
+    previous: Option<Value>,
+    command: String,
+    antigravity: bool,
+) -> Vec<FileEdit<'static>> {
     vec![FileEdit {
-        path: settings_path(),
+        path,
         edit: config_file::json_edit("settings.json".into(), move |current| {
-            Ok(Some(status_line_settings(current, install, previous.as_ref())?))
+            Ok(Some(status_line_settings_for(
+                current,
+                install,
+                previous.as_ref(),
+                &command,
+                antigravity,
+            )?))
         }),
     }]
 }
 
 /// The diff the user has to look at before the relay goes in or out.
 pub fn status_line_preview(install: bool) -> Result<HookPreview, String> {
-    Ok(plan_to_preview(config_file::preview(&status_line_edits(install, read_status_line_previous()))?))
+    let prev = read_previous_at(&status_line_previous_path(), Some(&legacy_status_line_previous_path()));
+    let edits = status_line_edits_for(settings_path(), install, prev, hook_command("--statusline"), false);
+    Ok(plan_to_preview(config_file::preview(&edits)?))
 }
 
-/// Installs or removes the relay, after the same backup and fingerprint checks as
-/// the hooks. Installing first saves a status line of the user's own, removing
-/// puts it back (or removes the key if there was none).
-pub fn status_line_write(install: bool, fingerprint: &str) -> Result<String, String> {
-    let before = config_file::read(&settings_path())
+/// The diff for Antigravity CLI's status line before anything is written.
+pub fn agy_status_line_preview(install: bool) -> Result<HookPreview, String> {
+    let prev = read_previous_at(&agy_status_line_previous_path(), None);
+    let edits = status_line_edits_for(agy_settings_path(), install, prev, agy_status_line_command(), true);
+    Ok(plan_to_preview(config_file::preview(&edits)?))
+}
+
+fn status_line_write_for(
+    settings_file: PathBuf,
+    prev_path: PathBuf,
+    legacy_prev: Option<PathBuf>,
+    install: bool,
+    fingerprint: &str,
+    command: String,
+    antigravity: bool,
+) -> Result<String, String> {
+    let before = config_file::read(&settings_file)
         .and_then(|bytes| config_file::parse_json(bytes.as_deref(), "settings.json"))?;
-    let previous = read_status_line_previous();
+    let previous = read_previous_at(&prev_path, legacy_prev.as_deref());
     let own = before.get("statusLine").filter(|v| !status_line_is_ours(v)).cloned();
     let saved = match (install, own.as_ref()) {
         (true, Some(own)) => {
-            save_status_line_previous(own).map_err(|_| {
+            save_status_line_previous_at(&prev_path, own).map_err(|_| {
                 crate::i18n::t("Could not save your current status line next to the relay; nothing was changed.")
             })?;
             true
         }
         _ => false,
     };
-    let result = config_file::apply(&status_line_edits(install, previous), fingerprint);
+    let edits = status_line_edits_for(settings_file, install, previous, command, antigravity);
+    let result = config_file::apply(&edits, fingerprint);
     match &result {
         // Back in settings.json: the saved copy has done its job.
         Ok(_) if !install => {
-            let _ = std::fs::remove_file(status_line_previous_path());
-            let _ = std::fs::remove_file(legacy_status_line_previous_path());
+            let _ = std::fs::remove_file(&prev_path);
+            if let Some(legacy) = &legacy_prev {
+                let _ = std::fs::remove_file(legacy);
+            }
         }
         // Nothing was written: do not leave a stale copy behind.
         Err(_) if saved => {
-            let _ = std::fs::remove_file(status_line_previous_path());
-            let _ = std::fs::remove_file(legacy_status_line_previous_path());
+            let _ = std::fs::remove_file(&prev_path);
+            if let Some(legacy) = &legacy_prev {
+                let _ = std::fs::remove_file(legacy);
+            }
         }
         _ => {}
     }
@@ -359,12 +447,39 @@ pub fn status_line_write(install: bool, fingerprint: &str) -> Result<String, Str
     Ok(backups.first().map(|p| p.to_string_lossy().to_string()).unwrap_or_default())
 }
 
-fn save_status_line_previous(status_line: &Value) -> std::io::Result<()> {
-    let path = status_line_previous_path();
+/// Installs or removes the relay, after the same backup and fingerprint checks as
+/// the hooks. Installing first saves a status line of the user's own, removing
+/// puts it back (or removes the key if there was none).
+pub fn status_line_write(install: bool, fingerprint: &str) -> Result<String, String> {
+    status_line_write_for(
+        settings_path(),
+        status_line_previous_path(),
+        Some(legacy_status_line_previous_path()),
+        install,
+        fingerprint,
+        hook_command("--statusline"),
+        false,
+    )
+}
+
+/// Installs or removes the Antigravity CLI status line relay.
+pub fn agy_status_line_write(install: bool, fingerprint: &str) -> Result<String, String> {
+    status_line_write_for(
+        agy_settings_path(),
+        agy_status_line_previous_path(),
+        None,
+        install,
+        fingerprint,
+        agy_status_line_command(),
+        true,
+    )
+}
+
+fn save_status_line_previous_at(path: &Path, status_line: &Value) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    config_file::write_like(&path, &path, config_file::pretty(status_line).as_bytes())
+    config_file::write_like(path, path, config_file::pretty(status_line).as_bytes())
 }
 
 /// Copies the relay (coucou-hook.exe / coucou-hook) into the local data dir's
@@ -531,6 +646,31 @@ mod tests {
         assert_eq!(status_line_settings(&theirs, false, Some(&previous)).unwrap()["statusLine"], theirs["statusLine"]);
         // A statusLine we do not understand is refused, never replaced.
         assert!(status_line_settings(&json!({ "statusLine": "echo hi" }), true, None).is_err());
+    }
+
+    #[test]
+    fn agy_relay_sets_stack_with_default_when_fresh_and_restores_previous() {
+        let fresh = agy_status_line_settings(&json!({ "useG1Credits": true }), true, None).unwrap();
+        assert!(agy_plan_relay_installed(&fresh));
+        assert_eq!(fresh["statusLine"]["type"], "command");
+        assert_eq!(fresh["statusLine"]["enabled"], true);
+        assert_eq!(fresh["statusLine"]["stack_with_default"], true);
+        assert_eq!(fresh["useG1Credits"], true);
+        assert!(fresh["statusLine"]["command"].as_str().unwrap().contains("--statusline --agent antigravity"));
+
+        // Disabled statusLine is reported as not installed.
+        let mut disabled = fresh.clone();
+        disabled["statusLine"]["enabled"] = json!(false);
+        assert!(!agy_plan_relay_installed(&disabled));
+
+        // Existing user statusLine keeps custom fields and is restored on uninstall.
+        let prev = json!({ "type": "command", "command": "python status.py", "padding": 1 });
+        let taken = agy_status_line_settings(&json!({ "statusLine": prev.clone() }), true, None).unwrap();
+        assert_eq!(taken["statusLine"]["padding"], 1);
+        assert!(taken["statusLine"].get("stack_with_default").is_none());
+        assert_eq!(agy_status_line_settings(&taken, false, Some(&prev)).unwrap()["statusLine"], prev);
+        assert!(agy_status_line_settings(&fresh, false, None).unwrap().get("statusLine").is_none());
+        assert!(agy_status_line_settings(&json!({ "statusLine": 42 }), true, None).is_err());
     }
 
     #[test]

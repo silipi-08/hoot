@@ -114,10 +114,10 @@ struct Event {
 }
 
 fn main() {
-    if std::env::args().skip(1).any(|a| a == "--statusline") {
-        statusline::run();
-    }
     let args = args();
+    if std::env::args().skip(1).any(|a| a == "--statusline") {
+        statusline::run(&args.agent);
+    }
     let mut raw = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut raw);
     let env = |key: &str| std::env::var(key).ok();

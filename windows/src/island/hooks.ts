@@ -12,8 +12,8 @@ import { State, type ApprovalInfo, type AskedQuestion } from "../core/state";
 import { pillDefinition } from "../core/pills";
 import { agentColor, agentName, takesCard, validateAgent } from "./agents";
 import type { Island } from "./island";
-import { parseClaudePlan, restorePlanUsage } from "../core/plan";
-import { setClaudePlanUsage, storedClaudePlanUsage } from "../views/usage";
+import { parseAgyPlan, parseClaudePlan, restoreAgyPlanUsage, restorePlanUsage } from "../core/plan";
+import { setAgyPlanUsage, setClaudePlanUsage, storedAgyPlanUsage, storedClaudePlanUsage } from "../views/usage";
 import { N_, t } from "../i18n/i18n";
 import { Launch } from "../core/launch";
 
@@ -179,6 +179,9 @@ interface HookPayload {
   term_editor?: string;
   /** StatusLine (the plan usage relay): Claude Code's 5-hour and weekly limits. */
   rate_limits?: unknown;
+  /** Antigravity StatusLine: quota buckets and plan tier. */
+  quota?: unknown;
+  plan_tier?: string;
   /** SubagentStart / SubagentStop: "Explore", "general-purpose"…; "" for Claude Code's own helpers. */
   agent_type?: string;
 }
@@ -352,6 +355,7 @@ function recordDiff(agentId: string, payload: HookPayload) {
 export function registerHookHandlers(island: Island) {
   // The last plan numbers seen survive a restart, as on the Mac.
   State.planUsage ??= restorePlanUsage(storedClaudePlanUsage());
+  State.agyPlanUsage ??= restoreAgyPlanUsage(storedAgyPlanUsage());
   void onEvent<HookPayload>("hook", (payload) => handleHook(island, payload));
   // The relay stopped waiting without a decision and the terminal has taken
   // over: a card still up for that request would be lying (#857).
@@ -366,8 +370,13 @@ function handleHook(island: Island, payload: HookPayload) {
   // Account-wide numbers from the status line relay, not part of any session:
   // keep the latest, nothing else (no reveal, no sound), paused or not.
   if (payload.hook_event_name === "StatusLine") {
-    const usage = parseClaudePlan(payload.rate_limits);
-    if (usage) setClaudePlanUsage(usage);
+    if (payload.coucou_agent === "antigravity") {
+      const usage = parseAgyPlan(payload.quota, payload.plan_tier);
+      if (usage) setAgyPlanUsage(usage);
+    } else {
+      const usage = parseClaudePlan(payload.rate_limits);
+      if (usage) setClaudePlanUsage(usage);
+    }
     return;
   }
 
@@ -445,8 +454,8 @@ function handleHook(island: Island, payload: HookPayload) {
   // back to the pill you were on.
   const focused = State.focusId === agentId;
 
-  // Each Claude Code session teaches the launch card a project (Mac: SessionLauncher.remember).
-  if ((name === "SessionStart" || name === "UserPromptSubmit") && !payload.coucou_agent && cwd) Launch.remember(cwd);
+  // Each Claude Code / Antigravity session teaches the launch card a project (Mac: SessionLauncher.remember).
+  if ((name === "SessionStart" || name === "UserPromptSubmit") && (!payload.coucou_agent || payload.coucou_agent === "antigravity") && cwd) Launch.remember(cwd);
 
   switch (name) {
     case "SessionStart":

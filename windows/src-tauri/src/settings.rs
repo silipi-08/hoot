@@ -38,6 +38,10 @@ pub struct Settings {
     /// Coucou's status line relay is the one in Claude Code's settings.json.
     /// Like `hooks_installed`, the real state wins at launch over what was stored.
     pub plan_relay_installed: bool,
+    /// Show the Antigravity plan pill in the island's header.
+    pub show_agy_plan_in_notch: bool,
+    /// Coucou's status line relay is active in Antigravity CLI's settings.json.
+    pub agy_plan_relay_installed: bool,
     /// Show the Codex plan pill (5 h / weekly limits from `codex app-server`).
     /// Off by default; nothing is installed for it.
     pub show_codex_plan_in_notch: bool,
@@ -179,6 +183,8 @@ impl Default for Settings {
             show_plan_in_notch: false,
             show_plan_in_compact_island: false,
             plan_relay_installed: false,
+            show_agy_plan_in_notch: false,
+            agy_plan_relay_installed: false,
             show_codex_plan_in_notch: false,
             chat_provider: crate::chat::ANTHROPIC.into(),
             chat_models: BTreeMap::new(),
@@ -488,6 +494,8 @@ mod tests {
   "showPlanInNotch": true,
   "showPlanInCompactIsland": true,
   "planRelayInstalled": true,
+  "showAgyPlanInNotch": true,
+  "agyPlanRelayInstalled": true,
   "showCodexPlanInNotch": true,
   "chatProvider": "ollama",
   "chatModels": { "ollama": "llama3.2", "openai": "gpt-x" },
@@ -1026,6 +1034,8 @@ mod tests {
                 "showPlanInNotch",
                 "showPlanInCompactIsland",
                 "planRelayInstalled",
+                "showAgyPlanInNotch",
+                "agyPlanRelayInstalled",
                 "showCodexPlanInNotch",
                 "chatProvider",
                 "chatModels",

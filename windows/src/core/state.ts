@@ -6,7 +6,7 @@ import {
   DEFAULT_MAIN_PILL, HOST_OS, availablePills, orderPills, pillDefinition, sanitizeDeclared,
   toggleDeclared, type HostOs, type PillDefinition,
 } from "./pills";
-import type { CodexPlanUsage, PlanUsage } from "./plan";
+import type { AgyPlanUsage, CodexPlanUsage, PlanUsage } from "./plan";
 import type { ProviderId } from "./providers";
 import type { FileDiff } from "./diff";
 import type { Bindings } from "./shortcuts";
@@ -126,6 +126,10 @@ export interface Settings {
   showPlanInCompactIsland: boolean;
   /** Coucou's status line relay is installed in Claude Code's settings. */
   planRelayInstalled: boolean;
+  /** Show the Antigravity plan pill in the island's header. */
+  showAgyPlanInNotch: boolean;
+  /** Coucou's status line relay is active in Antigravity CLI's settings. */
+  agyPlanRelayInstalled: boolean;
   /** Show the Codex plan pill in the island's header. */
   showCodexPlanInNotch: boolean;
   /** Who the chat talks to (see core/providers.ts); picked in the chat view. */
@@ -206,6 +210,8 @@ export const DEFAULT_SETTINGS: Settings = {
   showPlanInNotch: false,
   showPlanInCompactIsland: false,
   planRelayInstalled: false,
+  showAgyPlanInNotch: false,
+  agyPlanRelayInstalled: false,
   showCodexPlanInNotch: false,
   chatProvider: "anthropic",
   chatModels: {},
@@ -269,12 +275,20 @@ class AppState {
 
   /** Claude's 5 h / weekly limits, from the status line (null until the first call). */
   planUsage: PlanUsage | null = null;
+  /** Antigravity's limits, from the agy status line (null until the first call). */
+  agyPlanUsage: AgyPlanUsage | null = null;
   /** Codex's limits, from `codex app-server` (null until it has answered). */
   codexPlanUsage: CodexPlanUsage | null = null;
   /** A plan card is open in place of the overview's left card. */
   showingPlanDetail = false;
-  /** Which one: the Codex card rather than Claude's. */
-  planDetailIsCodex = false;
+  /** Which plan card is open. */
+  planDetailKind: "claude" | "codex" | "antigravity" = "claude";
+  get planDetailIsCodex(): boolean {
+    return this.planDetailKind === "codex";
+  }
+  set planDetailIsCodex(v: boolean) {
+    this.planDetailKind = v ? "codex" : "claude";
+  }
   /** Per-pill file diffs, in order of reception. Steps carry their ids. */
   sessionDiffs = new Map<string, FileDiff[]>();
   private sessionDiffTimers = new Map<string, number>();

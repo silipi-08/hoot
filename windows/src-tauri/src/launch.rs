@@ -169,6 +169,23 @@ pub fn linux_spawn(terminal: &str, shell: &str, folder: &str, prompt: &str, orig
     Spawn { program: terminal.to_string(), args: linux_terminal_args(terminal, folder, &command), env, dir: folder.to_string() }
 }
 
+/// What the terminal runs for Antigravity CLI (`agy`): interactive `-i` with
+/// `$COUCOU_PROMPT` when a prompt is given, plain `agy` otherwise.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn agy_shell_command(shell: &str, has_prompt: bool) -> Vec<String> {
+    let run = if has_prompt { r#"agy -i "$COUCOU_PROMPT""# } else { "agy" };
+    vec![shell.to_string(), "-lic".to_string(), format!("{run}; exec {} -l", sh_quote(shell))]
+}
+
+/// The whole Antigravity launch on Linux, `terminal` being the one found.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn agy_linux_spawn(terminal: &str, shell: &str, folder: &str, prompt: &str) -> Spawn {
+    let prompt = clean_prompt(prompt);
+    let command = agy_shell_command(shell, !prompt.is_empty());
+    let env = if prompt.is_empty() { Vec::new() } else { vec![("COUCOU_PROMPT".to_string(), prompt)] };
+    Spawn { program: terminal.to_string(), args: linux_terminal_args(terminal, folder, &command), env, dir: folder.to_string() }
+}
+
 // ── Windows ───────────────────────────────────────────────────────────────────
 
 /// PowerShell's single quotes: 'it''s' for it's.
@@ -207,6 +224,27 @@ pub fn powershell_script(prompt_file: Option<&str>, origin: Origin) -> String {
     }
 }
 
+/// What PowerShell runs for Antigravity CLI (`agy`). Uses the resolved `.exe`
+/// path when found so installs outside `%PATH%` work, and `-i` for an initial
+/// interactive prompt.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn agy_powershell_script(exe: Option<&str>, prompt_file: Option<&str>) -> String {
+    let agy = match exe {
+        Some(p) => format!("& {}", ps_quote(p)),
+        None => "& (Get-Command agy -CommandType Application -TotalCount 1)".to_string(),
+    };
+    match prompt_file {
+        None => agy,
+        Some(file) => {
+            let f = ps_quote(file);
+            format!(
+                "$env:COUCOU_PROMPT = Get-Content -LiteralPath {f} -Raw -Encoding UTF8; \
+                 Remove-Item -LiteralPath {f}; {agy} -i $env:COUCOU_PROMPT"
+            )
+        }
+    }
+}
+
 /// wt.exe splits its command line into several commands at each `;`: in the
 /// command it hands the shell, they are written `\;`.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -214,12 +252,8 @@ pub fn wt_escape(s: &str) -> String {
     s.replace(';', r"\;")
 }
 
-/// The whole launch on Windows: in Windows Terminal (`wt`, its path) when it
-/// is installed, else PowerShell in a console of its own (the caller gives it
-/// one). `shell` is pwsh.exe or powershell.exe.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn windows_spawn(wt: Option<&str>, shell: &str, folder: &str, prompt_file: Option<&str>, origin: Origin) -> Spawn {
-    let script = powershell_script(prompt_file, origin);
+fn windows_spawn_script(wt: Option<&str>, shell: &str, folder: &str, script: String) -> Spawn {
     match wt {
         Some(wt) => Spawn {
             program: wt.to_string(),
@@ -237,6 +271,26 @@ pub fn windows_spawn(wt: Option<&str>, shell: &str, folder: &str, prompt_file: O
             dir: folder.to_string(),
         },
     }
+}
+
+/// The whole launch on Windows: in Windows Terminal (`wt`, its path) when it
+/// is installed, else PowerShell in a console of its own (the caller gives it
+/// one). `shell` is pwsh.exe or powershell.exe.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn windows_spawn(wt: Option<&str>, shell: &str, folder: &str, prompt_file: Option<&str>, origin: Origin) -> Spawn {
+    windows_spawn_script(wt, shell, folder, powershell_script(prompt_file, origin))
+}
+
+/// The whole Antigravity launch on Windows: in Windows Terminal or PowerShell.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn agy_windows_spawn(
+    wt: Option<&str>,
+    shell: &str,
+    folder: &str,
+    exe: Option<&str>,
+    prompt_file: Option<&str>,
+) -> Spawn {
+    windows_spawn_script(wt, shell, folder, agy_powershell_script(exe, prompt_file))
 }
 
 // ── Drop ──────────────────────────────────────────────────────────────────────
@@ -296,7 +350,7 @@ fn start(spawn: &Spawn, new_console: bool) -> std::io::Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn launch_here(folder: &str, prompt: &str, origin: Origin) -> Result<String, String> {
+fn launch_linux_with(make_spawn: impl Fn(&str, &str) -> Spawn) -> Result<String, String> {
     let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_absolute()).unwrap_or_else(|| "/bin/bash".into());
     let env_terminal = std::env::var("TERMINAL").ok();
     for candidate in linux_candidates(env_terminal.as_deref()) {
@@ -307,7 +361,7 @@ fn launch_here(folder: &str, prompt: &str, origin: Origin) -> Result<String, Str
         }) else {
             continue;
         };
-        let spawn = linux_spawn(&path.to_string_lossy(), &shell, folder, prompt, origin);
+        let spawn = make_spawn(&path.to_string_lossy(), &shell);
         match start(&spawn, false) {
             Ok(()) => return Ok(candidate),
             Err(err) => crate::log::line(format!("launch: {candidate} didn't start: {err}")),
@@ -316,37 +370,70 @@ fn launch_here(folder: &str, prompt: &str, origin: Origin) -> Result<String, Str
     Err("no terminal found".into())
 }
 
-#[cfg(windows)]
+#[cfg(target_os = "linux")]
 fn launch_here(folder: &str, prompt: &str, origin: Origin) -> Result<String, String> {
+    launch_linux_with(|terminal, shell| linux_spawn(terminal, shell, folder, prompt, origin))
+}
+
+#[cfg(target_os = "linux")]
+fn launch_agy_here(folder: &str, prompt: &str) -> Result<String, String> {
+    launch_linux_with(|terminal, shell| agy_linux_spawn(terminal, shell, folder, prompt))
+}
+
+#[cfg(windows)]
+fn write_prompt_file(prompt: &str) -> Result<Option<String>, String> {
     let prompt = windows_prompt(prompt);
-    let file = if prompt.is_empty() {
-        None
-    } else {
-        let mut bytes = [0u8; 8];
-        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).map_err(|_| "no randomness")?;
-        let name = format!("coucou-prompt-{}.txt", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
-        let path = std::env::temp_dir().join(name);
-        std::fs::write(&path, prompt.as_bytes()).map_err(|e| e.to_string())?;
-        // PowerShell deletes it once read; this catches a terminal that never started.
-        let stale = path.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(120));
-            let _ = std::fs::remove_file(stale);
-        });
-        Some(path.to_string_lossy().to_string())
-    };
+    if prompt.is_empty() {
+        return Ok(None);
+    }
+    let mut bytes = [0u8; 8];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).map_err(|_| "no randomness")?;
+    let name = format!("coucou-prompt-{}.txt", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, prompt.as_bytes()).map_err(|e| e.to_string())?;
+    // PowerShell deletes it once read; this catches a terminal that never started.
+    let stale = path.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(120));
+        let _ = std::fs::remove_file(stale);
+    });
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[cfg(windows)]
+fn launch_windows_with(
+    prompt: &str,
+    make_spawn: impl Fn(Option<&str>, &str, Option<&str>) -> Spawn,
+) -> Result<String, String> {
+    let file = write_prompt_file(prompt)?;
     // By name, found on %PATH% by the terminal: a full path would carry the
     // spaces of "Program Files" through wt.exe's re-joined command line.
     let shell = if platform::find_on_path("pwsh").is_some() { "pwsh.exe" } else { "powershell.exe" };
     if let Some(wt) = platform::windows_terminal() {
-        let spawn = windows_spawn(Some(&wt.to_string_lossy()), shell, folder, file.as_deref(), origin);
+        let spawn = make_spawn(Some(&wt.to_string_lossy()), shell, file.as_deref());
         match start(&spawn, false) {
             Ok(()) => return Ok("Windows Terminal".into()),
             Err(err) => crate::log::line(format!("launch: Windows Terminal didn't start: {err}")),
         }
     }
-    let spawn = windows_spawn(None, shell, folder, file.as_deref(), origin);
+    let spawn = make_spawn(None, shell, file.as_deref());
     start(&spawn, true).map(|()| "PowerShell".into()).map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
+fn launch_here(folder: &str, prompt: &str, origin: Origin) -> Result<String, String> {
+    launch_windows_with(prompt, |wt, shell, file| windows_spawn(wt, shell, folder, file, origin))
+}
+
+#[cfg(windows)]
+fn launch_agy_here(folder: &str, prompt: &str) -> Result<String, String> {
+    let exe = platform::cli_candidates("agy")
+        .into_iter()
+        .next()
+        .map(|p| p.to_string_lossy().to_string());
+    launch_windows_with(prompt, |wt, shell, file| {
+        agy_windows_spawn(wt, shell, folder, exe.as_deref(), file)
+    })
 }
 
 /// Opens the user's terminal in `folder` with Claude Code and the prompt.
@@ -354,6 +441,25 @@ fn launch_here(folder: &str, prompt: &str, origin: Origin) -> Result<String, Str
 #[tauri::command]
 pub fn launch_session(folder: String, prompt: String) -> bool {
     launch_in(&folder, &prompt, Origin::Island)
+}
+
+/// Opens the user's terminal in `folder` with Antigravity CLI (`agy`) and an optional prompt.
+#[tauri::command]
+pub fn launch_agy_session(folder: String, prompt: String) -> bool {
+    if !valid_folder(&folder) {
+        return false;
+    }
+    let name = session_window::folder_name(&folder).to_string();
+    match launch_agy_here(&folder, &prompt) {
+        Ok(terminal) => {
+            crate::log::line(format!("launch: Antigravity in {name} with {terminal}"));
+            true
+        }
+        Err(err) => {
+            crate::log::line(format!("launch: couldn't open a terminal for Antigravity in {name}: {err}"));
+            false
+        }
+    }
 }
 
 /// The same launch, asked for by a paired phone (phone_link): Claude Code
@@ -628,5 +734,42 @@ mod tests {
             drop_text(&s(&[r"C:\Users\me\My Shots\a.png", r"D:\x.txt"]), true),
             r#""C:\Users\me\My Shots\a.png" D:\x.txt "#
         );
+    }
+
+    #[test]
+    fn antigravity_launch_builds_clean_linux_and_windows_commands() {
+        assert_eq!(
+            agy_shell_command("/bin/zsh", true),
+            s(&["/bin/zsh", "-lic", r#"agy -i "$COUCOU_PROMPT"; exec /bin/zsh -l"#])
+        );
+        assert_eq!(
+            agy_shell_command("/bin/bash", false),
+            s(&["/bin/bash", "-lic", "agy; exec /bin/bash -l"])
+        );
+        let lin = agy_linux_spawn("kitty", "/bin/zsh", "/home/me/p", "fix bug\nnow");
+        assert_eq!(lin.env, vec![("COUCOU_PROMPT".to_string(), "fix bug now".to_string())]);
+        assert_eq!(lin.args.last().unwrap(), r#"agy -i "$COUCOU_PROMPT"; exec /bin/zsh -l"#);
+
+        assert_eq!(
+            agy_powershell_script(None, None),
+            "& (Get-Command agy -CommandType Application -TotalCount 1)"
+        );
+        let with_exe = agy_powershell_script(Some(r"C:\Users\O'Brien\agy.exe"), Some(r"C:\Temp\p.txt"));
+        assert_eq!(
+            with_exe,
+            "$env:COUCOU_PROMPT = Get-Content -LiteralPath 'C:\\Temp\\p.txt' -Raw -Encoding UTF8; \
+             Remove-Item -LiteralPath 'C:\\Temp\\p.txt'; \
+             & 'C:\\Users\\O''Brien\\agy.exe' -i $env:COUCOU_PROMPT"
+        );
+        assert!(!with_exe.contains('"'));
+
+        let wt = agy_windows_spawn(Some("wt.exe"), "pwsh.exe", r"C:\code", Some(r"C:\agy.exe"), Some(r"C:\Temp\p.txt"));
+        assert_eq!(wt.args[..3], s(&["-d", r"C:\code", "pwsh.exe"]));
+        assert!(wt.args[6].contains(r"\;") && !wt.args[6].replace(r"\;", "").contains(';'));
+        assert_eq!(wt.args[6].replace(r"\;", ";"), agy_powershell_script(Some(r"C:\agy.exe"), Some(r"C:\Temp\p.txt")));
+
+        let ps = agy_windows_spawn(None, "powershell.exe", r"C:\code", None, None);
+        assert_eq!(ps.program, "powershell.exe");
+        assert_eq!(ps.args[3], agy_powershell_script(None, None));
     }
 }

@@ -14,7 +14,7 @@ import { renderIntegrationCard, type IntegrationCardHooks } from "./integrations
 import { highlightRow, listRows, openRow } from "./github";
 import { pillDefinition, sessionSubtitle } from "../core/pills";
 import {
-  PlanCard, buildPlanPill, claudePillVisible, codexPillVisible, planCardOpen, refreshCodexPlanUsage,
+  PlanCard, agyPillVisible, buildPlanPill, claudePillVisible, codexPillVisible, planCardOpen, refreshCodexPlanUsage,
 } from "./usage";
 import { buildDiffCard } from "./diff";
 import { lastTextStep } from "../core/diff";
@@ -129,16 +129,23 @@ export function buildHeader(actions: ViewActions): ViewHost {
     { class: "tab", title: tl("New Claude Code session"), onclick: () => go("launch") },
     svg(ICONS.terminal, 17, { stroke: 1.7 }),
   );
+  // A new Antigravity CLI session, in a project, from here.
+  const tabLaunchAgy = h(
+    "button",
+    { class: "tab", title: tl("New Antigravity session"), onclick: () => go("launchAgy") },
+    svg(ICONS.agySpark, 16),
+  );
 
   const gearBtn = h("button", { title: tl("Settings"), onclick: () => go("settings") }, svg(ICONS.gearLine, 18, { stroke: 1.6 }));
   const soundBtn = h("button", { title: tl("Mute"), onclick: () => actions.toggleSound() }, svg(ICONS.speakerLine, 18, { stroke: 1.6 }));
   // Folds back to the compact island now, without waiting for the timer (the
   // Mac's ✕). A card waiting for an answer keeps the island open: no ✕ then.
   const closeBtn = h("button", { class: "close", title: tl("Close"), onclick: () => actions.collapse() }, svg(ICONS.xmark, 17));
-  // Plan usage pills (off by default): before the gear, Claude first, as on the Mac.
-  const claudePill = buildPlanPill(false);
-  const codexPill = buildPlanPill(true);
-  const planPills = h("div", { class: "plan-pills" }, claudePill.el, codexPill.el);
+  // Plan usage pills (off by default): before the gear, Claude first, Antigravity next to it, then Codex.
+  const claudePill = buildPlanPill("claude");
+  const agyPill = buildPlanPill("antigravity");
+  const codexPill = buildPlanPill("codex");
+  const planPills = h("div", { class: "plan-pills" }, claudePill.el, agyPill.el, codexPill.el);
   let codexShown = false;
 
   function go(v: IslandViewName) {
@@ -149,7 +156,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
   const el = h(
     "div",
     { id: "header" },
-    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch),
+    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch, tabLaunchAgy),
     h("div", { class: "header-actions" }, planPills, gearBtn, soundBtn, closeBtn),
   );
   const headerActions = el.lastElementChild as HTMLElement;
@@ -162,6 +169,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
       tabChat.classList.toggle("on", v === "prompt");
       tabDrop.classList.toggle("on", v === "upload");
       tabLaunch.classList.toggle("on", v === "launch");
+      tabLaunchAgy.classList.toggle("on", v === "launchAgy");
       gearBtn.classList.toggle("on", v === "settings");
       clear(gearBtn);
       gearBtn.append(v === "settings" ? svg(ICONS.gearFill, 18) : svg(ICONS.gearLine, 18, { stroke: 1.6 }));
@@ -175,13 +183,17 @@ export function buildHeader(actions: ViewActions): ViewHost {
 
   function syncPlanPills() {
     const claudeOn = claudePillVisible();
+    const agyOn = agyPillVisible();
     const codexOn = codexPillVisible();
     claudePill.el.style.display = claudeOn ? "" : "none";
+    agyPill.el.style.display = agyOn ? "" : "none";
     codexPill.el.style.display = codexOn ? "" : "none";
-    planPills.classList.toggle("on", claudeOn || codexOn);
-    // Both pills: the right side tightens so it still clears the screen edge.
-    headerActions.classList.toggle("both-plans", claudeOn && codexOn);
+    planPills.classList.toggle("on", claudeOn || agyOn || codexOn);
+    // Multiple pills: the right side tightens so it still clears the screen edge.
+    const countOn = (claudeOn ? 1 : 0) + (agyOn ? 1 : 0) + (codexOn ? 1 : 0);
+    headerActions.classList.toggle("both-plans", countOn >= 2);
     if (claudeOn) claudePill.sync();
+    if (agyOn) agyPill.sync();
     if (codexOn) codexPill.sync();
     // Codex is asked when its pill comes into view (stale answers only).
     const shown = codexOn && State.mode === "expanded";
@@ -881,7 +893,8 @@ export function buildViews(
   map.set("wardrobe", buildWardrobe(actions));
   map.set("update", buildUpdate());
   map.set("whatsNew", buildWhatsNew());
-  map.set("launch", buildLaunch(actions));
+  map.set("launch", buildLaunch(actions, "claude"));
+  map.set("launchAgy", buildLaunch(actions, "antigravity"));
   // Not in the Windows v1: sending a file by email, window attach + web result.
   map.set("mail", buildPlaceholder(tl("Sending by email isn't in this version."), ""));
   map.set("searching", buildPlaceholder(tl("Claude is searching…"), ""));

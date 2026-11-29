@@ -91,6 +91,7 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
     let hooks_status = hooks::status();
     settings.hooks_installed = hooks_status.installed;
     settings.plan_relay_installed = hooks_status.plan_relay_installed;
+    settings.agy_plan_relay_installed = hooks_status.agy_plan_relay_installed;
     let screen = island::screen_info(&app, &settings.screen);
     BootInfo {
         settings,
@@ -516,6 +517,34 @@ fn status_line_apply(
         if !install {
             current.show_plan_in_notch = false;
             current.show_plan_in_compact_island = false;
+        }
+        if let Err(err) = settings::save(&current) {
+            log::line(format!("could not save settings: {err}"));
+        }
+        current.clone()
+    };
+    let _ = app.emit("settings-changed", updated);
+    Ok(backup)
+}
+
+#[tauri::command]
+fn agy_status_line_preview(install: bool) -> Result<HookPreview, String> {
+    hooks::agy_status_line_preview(install)
+}
+
+#[tauri::command]
+fn agy_status_line_apply(
+    app: AppHandle,
+    shared: State<Shared>,
+    install: bool,
+    fingerprint: String,
+) -> Result<String, String> {
+    let backup = hooks::agy_status_line_write(install, &fingerprint)?;
+    let updated = {
+        let mut current = shared.settings.lock().unwrap();
+        current.agy_plan_relay_installed = install;
+        if !install {
+            current.show_agy_plan_in_notch = false;
         }
         if let Err(err) = settings::save(&current) {
             log::line(format!("could not save settings: {err}"));
@@ -974,6 +1003,7 @@ pub fn run() {
             open_in_vscode,
             open_session,
             launch::launch_session,
+            launch::launch_agy_session,
             launch::pick_folder,
             launch::drop_into_session,
             open_claude_desktop,
@@ -988,6 +1018,8 @@ pub fn run() {
             agent_hooks_apply,
             status_line_preview,
             status_line_apply,
+            agy_status_line_preview,
+            agy_status_line_apply,
             codex_plan_usage,
             approval_decision,
             approval_answer,

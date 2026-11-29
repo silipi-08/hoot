@@ -17,8 +17,16 @@ import { washRGBA } from "../core/layout";
 import type { ViewActions, ViewHost } from "./views";
 import { t, tl } from "../i18n/i18n";
 
-export function buildLaunch(actions: ViewActions): ViewHost {
-  const title = h("div", { class: "launch-title", text: tl("New Claude Code session") });
+export type LaunchTarget = "claude" | "antigravity";
+
+export function buildLaunch(actions: ViewActions, target: LaunchTarget = "claude"): ViewHost {
+  const isAgy = target === "antigravity";
+  const viewName = isAgy ? "launchAgy" : "launch";
+  const accent = isAgy ? "#E879F9" : "#818CF8";
+  const title = h("div", {
+    class: "launch-title",
+    text: isAgy ? tl("New Antigravity session") : tl("New Claude Code session"),
+  });
   const projectLabel = h("span", { class: "launch-project-name" });
   const projectBtn = h(
     "button",
@@ -30,7 +38,7 @@ export function buildLaunch(actions: ViewActions): ViewHost {
   const input = h("input", {
     type: "text",
     class: "chat-input",
-    placeholder: t("What should Claude do?"),
+    placeholder: isAgy ? tl("What should Antigravity do?") : tl("What should Claude do?"),
     spellcheck: "false",
   }) as HTMLInputElement;
   const send = h("button", { class: "send-btn launch-send" }, svg(ICONS.arrowUp, 11)) as HTMLButtonElement;
@@ -46,7 +54,7 @@ export function buildLaunch(actions: ViewActions): ViewHost {
     menu,
   );
   const card = h("div", { class: "card wash launch-card" }, body);
-  card.style.setProperty("--wash", washRGBA("indigo"));
+  card.style.setProperty("--wash", isAgy ? "rgba(232,121,249,0.45)" : washRGBA("indigo"));
   const el = h("div", { class: "view" }, card);
 
   let failed = false;
@@ -67,7 +75,7 @@ export function buildLaunch(actions: ViewActions): ViewHost {
       const on = path === Launch.folder;
       const row = h(
         "button",
-        { class: on ? "picker-model on" : "picker-model", style: "--accent:#818CF8", title: path },
+        { class: on ? "picker-model on" : "picker-model", style: `--accent:${accent}`, title: path },
         h("span", { class: "picker-model-name", text: projectName(path) }),
         on ? svg(ICONS.check, 11, { stroke: 2.2 }) : null,
       );
@@ -93,7 +101,7 @@ export function buildLaunch(actions: ViewActions): ViewHost {
     if (picked) Launch.choose(picked);
     failed = false;
     sync();
-    if (State.view === "launch") {
+    if (State.view === viewName) {
       actions.keyboard(true);
       window.setTimeout(() => input.focus(), 80);
     }
@@ -107,7 +115,9 @@ export function buildLaunch(actions: ViewActions): ViewHost {
       return;
     }
     busy = true;
-    const ok = await Bridge.launchSession(folder, input.value);
+    const ok = await (isAgy
+      ? Bridge.launchAgySession(folder, input.value)
+      : Bridge.launchSession(folder, input.value));
     busy = false;
     if (!ok) {
       failed = true;
@@ -142,7 +152,11 @@ export function buildLaunch(actions: ViewActions): ViewHost {
     projectBtn.title = folder ?? "";
     projectBtn.classList.toggle("open", menuOpen);
     send.disabled = folder == null;
-    hint.textContent = failed ? t("Couldn't open the terminal in this folder.") : t("Opens your terminal in the project, with Claude Code and your words.");
+    hint.textContent = failed
+      ? t("Couldn't open the terminal in this folder.")
+      : isAgy
+        ? t("Opens your terminal in the project, with Antigravity and your words.")
+        : t("Opens your terminal in the project, with Claude Code and your words.");
     hint.classList.toggle("is-failed", failed);
   }
 

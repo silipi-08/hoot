@@ -5,13 +5,13 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct, effectivePct,
-  parseClaudePlan, parseCodexPlan, pillLabel, planColor, resetLabel, restorePlanUsage,
+  agySubtitle, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct, effectivePct,
+  parseAgyPlan, parseClaudePlan, parseCodexPlan, pillLabel, planColor, resetLabel, restoreAgyPlanUsage, restorePlanUsage,
 } from "../src/core/plan.ts";
 import { emit } from "./tauri.mjs";
 import { registerHookHandlers } from "../src/island/hooks.ts";
 import {
-  claudeCompactPillVisible, claudePillVisible, codexPillVisible, openPlanColor, planCardOpen,
+  agyPillVisible, claudeCompactPillVisible, claudePillVisible, codexPillVisible, openPlanColor, planCardOpen,
 } from "../src/views/usage.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 
@@ -197,9 +197,10 @@ beforeEach(() => {
   State.view = "overview";
   State.paused = false;
   State.planUsage = null;
+  State.agyPlanUsage = null;
   State.codexPlanUsage = null;
   State.showingPlanDetail = false;
-  State.planDetailIsCodex = false;
+  State.planDetailKind = "claude";
 });
 
 test("both pills are off by default, so the header is as it shipped", () => {
@@ -278,4 +279,44 @@ test("a status line call updates the numbers and nothing else, even when paused"
   // Without limits (API-key users) the last numbers stay.
   emit("hook", { hook_event_name: "StatusLine", session_id: "s1" });
   assert.equal(State.planUsage.fiveHour.usedPct, 42);
+});
+
+// ── AntigravityPlanGauge ──────────────────────────────────────────────────────
+
+test("parseAgyPlan reads remaining_fraction, reset_time/reset_in_seconds and plan_tier", () => {
+  const resetIso = new Date(NOW + 5 * 86400_000).toISOString();
+  const u = parseAgyPlan({
+    "gemini-weekly": { remaining_fraction: 0.9378, reset_time: resetIso },
+    "gemini-5h": { remaining_fraction: 0.75, reset_in_seconds: 3600 },
+  }, "Pro", NOW);
+  assert.equal(u.planTier, "Pro");
+  assert.ok(Math.abs(u.fiveHour.usedPct - 25) < 0.01);
+  assert.equal(u.fiveHour.resetsAt, NOW + 3600_000);
+  assert.ok(Math.abs(u.sevenDay.usedPct - 6.22) < 0.01);
+  assert.equal(u.sevenDay.resetsAt, Date.parse(resetIso));
+  assert.equal(pillLabel("Antigravity", u, NOW), "Antigravity 25%");
+  assert.equal(agySubtitle(null, NOW), "Waiting for a response from Antigravity CLI");
+  assert.equal(agySubtitle(u, NOW), "Pro · just now");
+  assert.deepEqual(restoreAgyPlanUsage(JSON.stringify(u)), u);
+  assert.equal(restoreAgyPlanUsage("{"), null);
+});
+
+test("the Antigravity pill needs the switch and the relay, and StatusLine updates it", () => {
+  State.settings.showAgyPlanInNotch = true;
+  assert.equal(agyPillVisible(), false);
+  State.settings.agyPlanRelayInstalled = true;
+  assert.equal(agyPillVisible(), true);
+  State.planDetailKind = "antigravity";
+  State.showingPlanDetail = true;
+  assert.equal(planCardOpen(), true);
+  emit("hook", {
+    hook_event_name: "StatusLine",
+    coucou_agent: "antigravity",
+    session_id: "agy-1",
+    plan_tier: "Ultra",
+    quota: { "gemini-weekly": { remaining_fraction: 0.15, reset_in_seconds: 7200 } },
+  });
+  assert.equal(State.agyPlanUsage.planTier, "Ultra");
+  assert.ok(Math.abs(State.agyPlanUsage.sevenDay.usedPct - 85) < 0.01);
+  assert.equal(openPlanColor(), "#F4505E");
 });
