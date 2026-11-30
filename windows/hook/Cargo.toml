@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "coucou-hook"
+name = "hoot-hook"
 path = "src/main.rs"
 
 [dependencies]

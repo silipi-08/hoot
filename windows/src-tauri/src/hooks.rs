@@ -38,8 +38,13 @@ pub const HOOK_EVENTS: &[(&str, u64)] = &[
     ("SubagentStop", 10),
 ];
 
-/// Marker that identifies a Coucou entry inside settings.json.
-const MARKER: &str = "coucou-hook";
+/// Marker that identifies a Hoot entry inside settings.json (also recognizes legacy coucou-hook).
+const MARKER: &str = "hoot-hook";
+const LEGACY_MARKER: &str = "coucou-hook";
+
+fn is_our_hook(c: &str) -> bool {
+    c.contains(MARKER) || c.contains(LEGACY_MARKER)
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -104,17 +109,16 @@ fn entry_is_ours(entry: &Value) -> bool {
             hooks.iter().any(|h| {
                 h.get("command")
                     .and_then(Value::as_str)
-                    .map(|c| c.contains(MARKER))
+                    .map(is_our_hook)
                     .unwrap_or(false)
             })
         })
         .unwrap_or(false)
 }
 
-/// The status line in settings.json is Coucou's relay (old installs wrote
-/// `coucou-hook StatusLine`, new ones `coucou-hook --statusline`; both match).
+/// The status line in settings.json is Hoot's relay (recognizing legacy `coucou-hook` too).
 fn status_line_is_ours(v: &Value) -> bool {
-    v.get("command").and_then(Value::as_str).is_some_and(|c| c.contains(MARKER))
+    v.get("command").and_then(Value::as_str).is_some_and(is_our_hook)
 }
 
 /// Settings with Coucou's hooks added; everything else is left untouched. A
@@ -758,7 +762,7 @@ mod tests {
 
         // Install.
         let plan = preview(true).expect("a BOM must not stop the preview");
-        assert!(plan.diff.contains("coucou-hook"), "the diff must show what changes");
+        assert!(plan.diff.contains("hoot-hook"), "the diff must show what changes");
         let backup = write(true, &plan.fingerprint).expect("install should succeed");
 
         // The backup holds the original bytes, BOM and all.

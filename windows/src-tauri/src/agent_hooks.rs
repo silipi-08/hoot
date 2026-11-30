@@ -33,7 +33,7 @@ pub fn claude_hooks_present(settings: &Value) -> bool {
             hooks.iter().any(|hook| {
                 hook.get("command")
                     .and_then(Value::as_str)
-                    .is_some_and(|c| c.contains("NotchBuddy") || c.contains("coucou"))
+                    .is_some_and(|c| c.contains("NotchBuddy") || c.contains("coucou") || c.contains("hoot-hook"))
             })
         })
     })
@@ -78,6 +78,10 @@ mod tests {
 
     #[test]
     fn the_hook_coucou_writes_is_installed() {
+        assert!(claude_hooks_present(&settings(
+            r#"{"hooks":{"SessionStart":[{"hooks":[
+              {"type":"command","command":"\"C:/Users/me/AppData/Local/Coucou/bin/hoot-hook.exe\" SessionStart"}]}]}}"#
+        )));
         assert!(claude_hooks_present(&settings(
             r#"{"hooks":{"SessionStart":[{"hooks":[
               {"type":"command","command":"\"C:/Users/me/AppData/Local/Coucou/bin/coucou-hook.exe\" SessionStart"}]}]}}"#

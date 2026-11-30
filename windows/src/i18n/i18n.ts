@@ -134,6 +134,7 @@ export function applyDocumentLanguage() {
  * folder or a window called Coucou is shown as it is.
  */
 const RENAMES: [RegExp, string][] = [
+  [/\bcoucou-hook\.exe\b/g, "hoot-hook.exe"],
   [/(?<!OK )(?:Coucou'nun|Mochi'nin)/g, "Hoot'un"],
   [/(?<!OK )(?:Coucou'yu|Mochi'yi)/g, "Hoot'u"],
   [/(?<!OK )(?:Coucou'ya|Mochi'ye)/g, "Hoot'a"],
