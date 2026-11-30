@@ -157,6 +157,8 @@ export class Island {
   private uploadTens = 0;
   private uploadDone = false;
   private dragLeaveTimer: number | null = null;
+  /** Suppresses hover-to-peek right after right-clicking compact -> closed until the pointer leaves. */
+  private suppressHoverWake = false;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -350,7 +352,13 @@ export class Island {
         class: "compact-plan",
         title: tl("Claude plan usage"),
         onmousedown: (e) => {
-          e.stopPropagation();
+          const me = e as MouseEvent;
+          if (me.button === 1) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          if (me.button === 0) e.stopPropagation();
         },
         onclick: (e) => {
           e.stopPropagation();
@@ -369,7 +377,13 @@ export class Island {
         class: "compact-plan",
         title: tl("Antigravity plan usage"),
         onmousedown: (e) => {
-          e.stopPropagation();
+          const me = e as MouseEvent;
+          if (me.button === 1) {
+            e.preventDefault();
+            e.stopPropagation();
+            return;
+          }
+          if (me.button === 0) e.stopPropagation();
         },
         onclick: (e) => {
           e.stopPropagation();
@@ -569,6 +583,16 @@ export class Island {
     // back left it thinking the island was still open, and a click on the compact
     // island then did nothing — the island could never be reopened.
     this.fsm.forcePetit();
+  }
+
+  /** Right-click on the compact island: folds straight down to the closed island. */
+  hideToClosed() {
+    this.suppressHoverWake = true;
+    if (!State.pendingApproval) {
+      State.isPinned = false;
+      this.fsm.pinned = false;
+    }
+    this.fsm.forceHidden();
   }
 
   /** Alert from the hook server: open on this view. Pinned alerts never auto-close. */
@@ -999,6 +1023,7 @@ export class Island {
   /** The pointer is on the folded window (Rust's `closed-hover`): the island wakes. */
   wakeFromClosed() {
     if (State.mode !== "hidden") return;
+    this.suppressHoverWake = false;
     Sound.resume();
     this.fsm.mouseEntered();
   }
@@ -1055,6 +1080,7 @@ export class Island {
     // Folded, the window is only the closed island (or the wake strip): the
     // pointer coming onto it is all there is to hear, and it wakes the island.
     const wake = () => {
+      if (this.suppressHoverWake) return;
       Sound.resume();
       if (State.mode === "hidden") this.fsm.mouseEntered();
     };
@@ -1062,20 +1088,60 @@ export class Island {
     this.root.addEventListener("mouseover", () => {
       if (this.collapsed) wake();
     });
+    this.root.addEventListener("mouseleave", () => {
+      this.suppressHoverWake = false;
+    });
+
+    // Block middle-click autoscroll / default browser action everywhere in the island.
+    window.addEventListener("mousedown", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
+    window.addEventListener("auxclick", (e) => {
+      if (e.button === 1) e.preventDefault();
+    });
 
     this.islandEl.addEventListener("mousedown", (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        return;
+      }
+      if (e.button === 2) {
+        const target = e.target as HTMLElement | null;
+        const keepMenu =
+          State.mode === "expanded" && !!target?.closest("input, textarea, [contenteditable], .wa-row");
+        if (keepMenu) return;
+        Sound.resume();
+        State.lastActivity = performance.now();
+        this.fsm.userInteracted();
+        if (State.mode === "expanded") {
+          if (this.isBotHit(e.clientX, e.clientY)) {
+            this.cancelBotHover();
+            this.toggleWardrobe();
+            return;
+          }
+          this.collapse();
+          return;
+        }
+        if (State.mode === "compact") {
+          this.cancelBotHover();
+          this.hideToClosed();
+          return;
+        }
+        return;
+      }
+      if (e.button !== 0) return;
+
       Sound.resume();
       State.lastActivity = performance.now();
       // A click makes a hover-opened island an ordinary open one.
       this.fsm.userInteracted();
       // A press on Mochi may become a drag out to the desktop.
-      if (e.button === 0 && this.isBotHit(e.clientX, e.clientY)) {
+      if (this.isBotHit(e.clientX, e.clientY)) {
         this.botPress = { x: e.clientX, y: e.clientY };
       }
-      // Right-click on Mochi opens the wardrobe, and closes it again.
-      if (e.button === 2 && this.isBotHit(e.clientX, e.clientY)) {
-        this.cancelBotHover();
-        this.toggleWardrobe();
+      if (State.mode === "hidden") {
+        this.suppressHoverWake = false;
+        this.fsm.forcePetit();
         return;
       }
       if (State.mode !== "expanded") {
@@ -1088,10 +1154,12 @@ export class Island {
       }
     });
 
-    // No browser menu over Mochi: his right-click is the wardrobe. Everywhere
-    // else (the chat field) the webview keeps its own menu.
+    // No browser menu on the island unless right-clicking a text field or WhatsApp row.
     this.islandEl.addEventListener("contextmenu", (e) => {
-      if (this.isBotHit(e.clientX, e.clientY)) e.preventDefault();
+      const target = e.target as HTMLElement | null;
+      const keepMenu =
+        State.mode === "expanded" && !!target?.closest("input, textarea, [contenteditable], .wa-row");
+      if (!keepMenu) e.preventDefault();
     });
 
     // Dragging Mochi out of the island puts him on the desktop.
@@ -1186,9 +1254,10 @@ export class Island {
     // the pointer as still outside.
     const wasIn = this.wasInIsland;
     this.wasInIsland = inIsland;
+    if (!inIsland) this.suppressHoverWake = false;
     if (inIsland && !wasIn) {
       if (this.fsm.state === "coucou") this.greeting.hover();
-      this.fsm.mouseEntered();
+      if (!(State.mode === "hidden" && this.suppressHoverWake)) this.fsm.mouseEntered();
     }
     if (!inIsland && wasIn) {
       this.fsm.mouseLeft();

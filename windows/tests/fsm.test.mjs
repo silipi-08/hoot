@@ -400,3 +400,17 @@ test("open on hover: an island opened by an alert keeps the normal delay", () =>
   seconds(2);
   assert.equal(fsm.state, "petit");
 });
+
+test("step-down and step-up transitions: home -> petit -> hidden -> petit -> home", () => {
+  fsm.forceHome();
+  assert.equal(fsm.state, "home");
+  fsm.forcePetit();
+  assert.equal(fsm.state, "petit");
+  fsm.forceHidden();
+  assert.equal(fsm.state, "hidden");
+  fsm.forcePetit();
+  assert.equal(fsm.state, "petit");
+  fsm.click();
+  assert.equal(fsm.state, "home");
+  assert.deepEqual(transitions, ["hidden>home", "home>petit", "petit>hidden", "hidden>petit", "petit>home"]);
+});

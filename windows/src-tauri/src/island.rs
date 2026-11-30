@@ -385,6 +385,22 @@ mod zoom_tests {
         assert_eq!(top_inset_from(0, -20), 0);
         assert_eq!(top_inset_from(0, 900), 0);
     }
+
+    #[test]
+    fn closed_hover_waits_for_pointer_to_leave_and_reenter() {
+        let mut was_inside = true;
+        // Pointer still inside right after shrinking: suppressed.
+        assert!(!should_wake_closed(true, &mut was_inside));
+        assert!(was_inside);
+        // Pointer leaves.
+        assert!(!should_wake_closed(false, &mut was_inside));
+        assert!(!was_inside);
+        // Pointer re-enters: wakes once.
+        assert!(should_wake_closed(true, &mut was_inside));
+        assert!(was_inside);
+        // Stays inside: does not re-fire.
+        assert!(!should_wake_closed(true, &mut was_inside));
+    }
 }
 
 
@@ -506,12 +522,13 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
             // Parked. Folded on Windows, a glance at the cursor four times a
             // second: on the closed island, it is told to wake up, whether or
             // not the webview delivers the pointer to such a small window.
+            let mut was_inside_closed = true;
             loop {
                 if gate.wait_active_for(Duration::from_millis(250)) {
                     break;
                 }
                 if platform::CURSOR_POLL && gate.collapsed.load(Ordering::Relaxed) {
-                    wake_if_hovered(&app, &gate);
+                    wake_if_hovered(&app, &gate, &mut was_inside_closed);
                 }
             }
             let mut last = (f64::MIN, f64::MIN);
@@ -614,14 +631,29 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
     });
 }
 
+/// Edge-triggered hover wake for the collapsed island: once collapsed under
+/// the pointer, waits until the cursor leaves and re-enters before waking.
+fn should_wake_closed(inside: bool, was_inside: &mut bool) -> bool {
+    if inside && !*was_inside {
+        *was_inside = true;
+        true
+    } else {
+        if !inside {
+            *was_inside = false;
+        }
+        false
+    }
+}
+
 /// The cursor is on the folded window: it takes the mouse, and the page hears
 /// `closed-hover` (it opens the compact island).
-fn wake_if_hovered(app: &AppHandle, gate: &PollGate) {
+fn wake_if_hovered(app: &AppHandle, gate: &PollGate, was_inside: &mut bool) {
     let Some(win) = window(app) else { return };
     let (Ok(origin), Ok(size), Some((cx, cy))) = (win.outer_position(), win.inner_size(), cursor_physical()) else { return };
     let x = cx - origin.x as f64;
     let y = cy - origin.y as f64;
-    if x >= 0.0 && y >= 0.0 && x <= size.width as f64 && y <= size.height as f64 + 2.0 {
+    let inside = x >= 0.0 && y >= 0.0 && x <= size.width as f64 && y <= size.height as f64 + 2.0;
+    if should_wake_closed(inside, was_inside) {
         gate.ignoring.store(false, Ordering::Relaxed);
         platform::set_click_through(&win, false);
         let _ = win.emit("closed-hover", ());
