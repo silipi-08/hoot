@@ -25,25 +25,36 @@ static LAST_RECT: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
 /// How far above the screen the backdrop starts, so only its bottom corners are rounded.
 const TOP_OVERHANG: i32 = 16;
 
-/// The Windows accent colour as "#RRGGBB", or None where there is none.
+/// Reads a `REG_DWORD` value under `HKEY_CURRENT_USER`.
 #[cfg(windows)]
-pub fn accent_hex() -> Option<String> {
-    use windows::core::w;
+fn reg_dword(subkey: windows::core::PCWSTR, value_name: windows::core::PCWSTR) -> Option<u32> {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
     let mut value: u32 = 0;
     let mut size = std::mem::size_of::<u32>() as u32;
     let read = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            w!("Software\\Microsoft\\Windows\\DWM"),
-            w!("AccentColor"),
+            subkey,
+            value_name,
             RRF_RT_REG_DWORD,
             None,
             Some(&mut value as *mut u32 as *mut _),
             Some(&mut size),
         )
     };
-    read.is_ok().then(|| hex_from_abgr(value))
+    read.is_ok().then_some(value)
+}
+
+/// The Windows accent colour as "#RRGGBB", or None where there is none.
+/// Reads `Explorer\Accent\AccentColorMenu` first (updated on manual AND automatic
+/// wallpaper/theme changes), then `DWM\ColorizationColor`, then `DWM\AccentColor`.
+#[cfg(windows)]
+pub fn accent_hex() -> Option<String> {
+    use windows::core::w;
+    reg_dword(w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"), w!("AccentColorMenu"))
+        .map(hex_from_abgr)
+        .or_else(|| reg_dword(w!(r"Software\Microsoft\Windows\DWM"), w!("ColorizationColor")).map(hex_from_argb))
+        .or_else(|| reg_dword(w!(r"Software\Microsoft\Windows\DWM"), w!("AccentColor")).map(hex_from_abgr))
 }
 
 #[cfg(not(windows))]
@@ -51,9 +62,15 @@ pub fn accent_hex() -> Option<String> {
     None
 }
 
-/// DWM keeps the colour as 0xAABBGGRR.
+/// DWM AccentColor / Explorer AccentColorMenu keeps the colour as 0xAABBGGRR.
 fn hex_from_abgr(value: u32) -> String {
     let (r, g, b) = (value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF);
+    format!("#{r:02X}{g:02X}{b:02X}")
+}
+
+/// DWM ColorizationColor keeps the colour as 0xAARRGGBB.
+fn hex_from_argb(value: u32) -> String {
+    let (r, g, b) = ((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF);
     format!("#{r:02X}{g:02X}{b:02X}")
 }
 
@@ -268,6 +285,8 @@ mod tests {
     fn the_accent_is_read_from_dwm_s_abgr_order() {
         assert_eq!(hex_from_abgr(0xFF_33_22_11), "#112233");
         assert_eq!(hex_from_abgr(0x00_00_00_FF), "#FF0000");
+        assert_eq!(hex_from_argb(0x00_51_75_A3), "#5175A3");
+        assert_eq!(hex_from_argb(0xC4_11_22_33), "#112233");
     }
 
     #[test]

@@ -1707,7 +1707,7 @@ export class Island {
           this.applyLook();
         });
       ask();
-      this.accentTimer = window.setInterval(ask, 4000);
+      this.accentTimer = window.setInterval(ask, 2000);
     } else if (!follow && this.accentTimer != null) {
       window.clearInterval(this.accentTimer);
       this.accentTimer = null;
