@@ -545,6 +545,7 @@ fn agy_status_line_apply(
         current.agy_plan_relay_installed = install;
         if !install {
             current.show_agy_plan_in_notch = false;
+            current.show_agy_plan_in_compact_island = false;
         }
         if let Err(err) = settings::save(&current) {
             log::line(format!("could not save settings: {err}"));

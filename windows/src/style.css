@@ -196,12 +196,22 @@ body {
   transition: opacity 0.25s ease-in-out;
 }
 
-/* Compact Claude plan gauge, next to the agent dots in the compact island. */
-#compact-plan {
-  --plan: #6b7079;
+/* Compact Claude and Antigravity plan gauges, next to the agent dots in the compact island. */
+#compact-plans {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease-in-out, right 0.2s ease;
+  z-index: 2;
+}
+
+.compact-plan {
+  --plan: #6b7079;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -215,24 +225,32 @@ body {
   line-height: 12px;
   white-space: nowrap;
   cursor: pointer;
-  pointer-events: auto;
-  opacity: 0;
-  transition: opacity 0.25s ease-in-out, right 0.2s ease, background 0.18s, border-color 0.18s, color 0.18s;
+  pointer-events: inherit;
+  transition: background 0.18s, border-color 0.18s, color 0.18s;
   user-select: none;
-  z-index: 2;
 }
 
-#compact-plan:hover {
+.compact-plan:hover {
   background: color-mix(in srgb, var(--plan) 18%, transparent);
   border-color: color-mix(in srgb, var(--plan) 55%, transparent);
   color: color-mix(in srgb, var(--plan) 70%, white);
 }
 
-#compact-plan .compact-plan-dot {
+.compact-plan .compact-plan-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--plan);
+  flex-shrink: 0;
+}
+
+.compact-plan .compact-plan-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 9px;
+  height: 9px;
+  color: var(--plan);
   flex-shrink: 0;
 }
 

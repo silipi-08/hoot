@@ -40,6 +40,8 @@ pub struct Settings {
     pub plan_relay_installed: bool,
     /// Show the Antigravity plan pill in the island's header.
     pub show_agy_plan_in_notch: bool,
+    /// Show the Antigravity plan percentage in the compact island next to the agent dots.
+    pub show_agy_plan_in_compact_island: bool,
     /// Coucou's status line relay is active in Antigravity CLI's settings.json.
     pub agy_plan_relay_installed: bool,
     /// Show the Codex plan pill (5 h / weekly limits from `codex app-server`).
@@ -184,6 +186,7 @@ impl Default for Settings {
             show_plan_in_compact_island: false,
             plan_relay_installed: false,
             show_agy_plan_in_notch: false,
+            show_agy_plan_in_compact_island: false,
             agy_plan_relay_installed: false,
             show_codex_plan_in_notch: false,
             chat_provider: crate::chat::ANTHROPIC.into(),
@@ -495,6 +498,7 @@ mod tests {
   "showPlanInCompactIsland": true,
   "planRelayInstalled": true,
   "showAgyPlanInNotch": true,
+  "showAgyPlanInCompactIsland": true,
   "agyPlanRelayInstalled": true,
   "showCodexPlanInNotch": true,
   "chatProvider": "ollama",
@@ -1035,6 +1039,7 @@ mod tests {
                 "showPlanInCompactIsland",
                 "planRelayInstalled",
                 "showAgyPlanInNotch",
+                "showAgyPlanInCompactIsland",
                 "agyPlanRelayInstalled",
                 "showCodexPlanInNotch",
                 "chatProvider",

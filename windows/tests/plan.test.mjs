@@ -11,7 +11,8 @@ import {
 import { emit } from "./tauri.mjs";
 import { registerHookHandlers } from "../src/island/hooks.ts";
 import {
-  agyPillVisible, claudeCompactPillVisible, claudePillVisible, codexPillVisible, openPlanColor, planCardOpen,
+  agyBucketLabel, agyCardRows, agyCompactPillVisible, agyPillVisible, claudeCompactPillVisible, claudePillVisible,
+  codexPillVisible, openPlanColor, planCardOpen,
 } from "../src/views/usage.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 
@@ -319,4 +320,35 @@ test("the Antigravity pill needs the switch and the relay, and StatusLine update
   assert.equal(State.agyPlanUsage.planTier, "Ultra");
   assert.ok(Math.abs(State.agyPlanUsage.sevenDay.usedPct - 85) < 0.01);
   assert.equal(openPlanColor(), "#F4505E");
+});
+
+test("the compact Antigravity pill needs compact mode, the switch and the relay, and opens the card", () => {
+  assert.equal(agyCompactPillVisible(), false);
+  State.mode = "compact";
+  State.settings.showAgyPlanInCompactIsland = true;
+  assert.equal(agyCompactPillVisible(), false);
+  State.settings.agyPlanRelayInstalled = true;
+  assert.equal(agyCompactPillVisible(), true);
+  State.mode = "expanded";
+  State.view = "overview";
+  State.settings.showAgyPlanInNotch = false;
+  State.planDetailKind = "antigravity";
+  State.showingPlanDetail = true;
+  assert.equal(planCardOpen(), true);
+  State.mode = "expanded";
+  assert.equal(agyCompactPillVisible(), false);
+});
+
+test("agyCardRows prioritizes Gemini, avoids duplicate 3P labels and distinguishes windows", () => {
+  const u = parseAgyPlan({
+    "3p_5h": { remaining_fraction: 1.0, reset_in_seconds: 10 },
+    "3p_weekly": { remaining_fraction: 0.75, reset_in_seconds: 5 * 86_400 },
+    "gemini_5h": { remaining_fraction: 0.62, reset_in_seconds: 3600 },
+    "gemini_weekly": { remaining_fraction: 0.90, reset_in_seconds: 5 * 86_400 },
+  }, "Google AI Pro", NOW);
+  const rows = agyCardRows(u, NOW);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map((r) => r.label), ["Gem 5h", "Gem 7d", "3P 7d"]);
+  assert.equal(new Set(rows.map((r) => r.label)).size, 3);
+  assert.equal(agyBucketLabel("3p-weekly", true, 1), "3P");
 });

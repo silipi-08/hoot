@@ -128,6 +128,8 @@ export interface Settings {
   planRelayInstalled: boolean;
   /** Show the Antigravity plan pill in the island's header. */
   showAgyPlanInNotch: boolean;
+  /** Show the Antigravity plan percentage in the compact island next to the agent dots. */
+  showAgyPlanInCompactIsland: boolean;
   /** Coucou's status line relay is active in Antigravity CLI's settings. */
   agyPlanRelayInstalled: boolean;
   /** Show the Codex plan pill in the island's header. */
@@ -211,6 +213,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showPlanInCompactIsland: false,
   planRelayInstalled: false,
   showAgyPlanInNotch: false,
+  showAgyPlanInCompactIsland: false,
   agyPlanRelayInstalled: false,
   showCodexPlanInNotch: false,
   chatProvider: "anthropic",

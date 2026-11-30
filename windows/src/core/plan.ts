@@ -176,6 +176,9 @@ export function parseAgyPlan(quota: unknown, planTier?: unknown, now = Date.now(
 
   buckets.sort((a, b) => {
     if (a.weekly !== b.weekly) return a.weekly ? 1 : -1;
+    const aGem = /gemini/i.test(a.key) ? 0 : 1;
+    const bGem = /gemini/i.test(b.key) ? 0 : 1;
+    if (aGem !== bGem) return aGem - bGem;
     return a.key.localeCompare(b.key);
   });
 

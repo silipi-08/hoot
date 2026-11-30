@@ -40,6 +40,12 @@ export function agyPillVisible(): boolean {
   return State.view === "overview" && s.showAgyPlanInNotch && s.agyPlanRelayInstalled;
 }
 
+/** The compact island's Antigravity plan gauge: compact mode, turned on, relay in. */
+export function agyCompactPillVisible(): boolean {
+  const s = State.settings;
+  return State.mode === "compact" && s.showAgyPlanInCompactIsland && s.agyPlanRelayInstalled;
+}
+
 /** The Codex pill is in the header: overview, turned on (nothing to install). */
 export function codexPillVisible(): boolean {
   return State.view === "overview" && State.settings.showCodexPlanInNotch;
@@ -49,7 +55,10 @@ export function codexPillVisible(): boolean {
 export function planCardOpen(): boolean {
   if (!State.showingPlanDetail) return false;
   if (State.planDetailKind === "codex") return codexPillVisible();
-  if (State.planDetailKind === "antigravity") return agyPillVisible();
+  if (State.planDetailKind === "antigravity") {
+    const s = State.settings;
+    return State.view === "overview" && (s.showAgyPlanInNotch || s.showAgyPlanInCompactIsland) && s.agyPlanRelayInstalled;
+  }
   const s = State.settings;
   return State.view === "overview" && (s.showPlanInNotch || s.showPlanInCompactIsland) && s.planRelayInstalled;
 }
@@ -231,13 +240,80 @@ function head(color: string, title: string, subtitle: string): HTMLElement {
   );
 }
 
-/** Concise row label for an Antigravity quota bucket key. */
-function agyBucketLabel(key: string, weekly: boolean): string {
+export interface AgyCardRow {
+  label: string;
+  window: PlanWindow | undefined;
+  weekly: boolean;
+}
+
+/** Normalized bucket family name (e.g. "Gemini", "3P") for an Antigravity quota key. */
+function agyBucketFamily(key: string): string {
   const stripped = key.replace(/[-_](weekly|5h|5_?hour|7d|five|seven)$/i, "").trim();
-  if (!stripped || /^(5h|5_?hour|five|weekly|week|7d|seven|default)$/i.test(stripped)) {
-    return weekly ? PLAN_TEXT.week : PLAN_TEXT.fiveHours;
-  }
+  if (!stripped || /^(5h|5_?hour|five|weekly|week|7d|seven|default)$/i.test(stripped)) return "";
+  if (/^3p$/i.test(stripped)) return "3P";
+  if (/^gemini$/i.test(stripped)) return "Gemini";
   return stripped.charAt(0).toUpperCase() + stripped.slice(1);
+}
+
+/** Concise row label for an Antigravity quota bucket key, disambiguating repeated families. */
+export function agyBucketLabel(key: string, weekly: boolean, sameFamilyCount = 1): string {
+  const family = agyBucketFamily(key);
+  if (!family) return weekly ? PLAN_TEXT.week : PLAN_TEXT.fiveHours;
+  if (sameFamilyCount <= 1) return family;
+  const suffix = weekly ? "7d" : "5h";
+  if (family === "Gemini") return `Gem ${suffix}`;
+  return `${family} ${suffix}`;
+}
+
+/** Selects up to 3 non-duplicate rows for the Antigravity plan card, prioritizing Gemini & active quotas. */
+export function agyCardRows(u: AgyPlanUsage | null, now = Date.now()): AgyCardRow[] {
+  const buckets = u?.buckets ?? [];
+  const fiveCount = buckets.filter((b) => !b.weekly).length;
+  const weekCount = buckets.filter((b) => b.weekly).length;
+  if (buckets.length === 0) {
+    return [
+      { label: PLAN_TEXT.fiveHours, window: u?.fiveHour, weekly: false },
+      { label: PLAN_TEXT.week, window: u?.sevenDay, weekly: true },
+    ];
+  }
+  if (fiveCount <= 1 && weekCount <= 1) {
+    const out: AgyCardRow[] = [];
+    if (u?.fiveHour) out.push({ label: PLAN_TEXT.fiveHours, window: u.fiveHour, weekly: false });
+    if (u?.sevenDay) out.push({ label: PLAN_TEXT.week, window: u.sevenDay, weekly: true });
+    return out;
+  }
+
+  const isGemini = (b: { key: string }) => agyBucketFamily(b.key) === "Gemini";
+  const picked = buckets.length <= 3
+    ? [...buckets]
+    : [...buckets]
+        .sort((a, b) => {
+          const aPri = (isGemini(a) ? 2 : 0) + (effectivePct(a.window, now) > 0 ? 1 : 0);
+          const bPri = (isGemini(b) ? 2 : 0) + (effectivePct(b.window, now) > 0 ? 1 : 0);
+          if (aPri !== bPri) return bPri - aPri;
+          if (a.weekly !== b.weekly) return a.weekly ? 1 : -1;
+          return a.key.localeCompare(b.key);
+        })
+        .slice(0, 3);
+
+  picked.sort((a, b) => {
+    const aGem = isGemini(a) ? 0 : 1;
+    const bGem = isGemini(b) ? 0 : 1;
+    if (aGem !== bGem) return aGem - bGem;
+    if (a.weekly !== b.weekly) return a.weekly ? 1 : -1;
+    return a.key.localeCompare(b.key);
+  });
+
+  const familyCounts = new Map<string, number>();
+  for (const b of buckets) {
+    const fam = agyBucketFamily(b.key);
+    if (fam) familyCounts.set(fam, (familyCounts.get(fam) ?? 0) + 1);
+  }
+  return picked.map((b) => {
+    const fam = agyBucketFamily(b.key);
+    const label = agyBucketLabel(b.key, b.weekly, fam ? (familyCounts.get(fam) ?? 1) : 1);
+    return { label, window: b.window, weekly: b.weekly };
+  });
 }
 
 /** The card that stands in for the overview's left card while a pill is open. */
@@ -275,21 +351,8 @@ export class PlanCard {
 
   private drawAgy(u: AgyPlanUsage | null, now: number) {
     const rows = h("div", { class: "plan-rows" });
-    const buckets = u?.buckets ?? [];
-    const fiveCount = buckets.filter((b) => !b.weekly).length;
-    const weekCount = buckets.filter((b) => b.weekly).length;
-    if (buckets.length === 0) {
-      rows.append(
-        gaugeRow(PLAN_TEXT.fiveHours, u?.fiveHour, false, now),
-        gaugeRow(PLAN_TEXT.week, u?.sevenDay, true, now),
-      );
-    } else if (fiveCount <= 1 && weekCount <= 1) {
-      if (u?.fiveHour) rows.append(gaugeRow(PLAN_TEXT.fiveHours, u.fiveHour, false, now));
-      if (u?.sevenDay) rows.append(gaugeRow(PLAN_TEXT.week, u.sevenDay, true, now));
-    } else {
-      for (const b of buckets.slice(0, 3)) {
-        rows.append(gaugeRow(agyBucketLabel(b.key, b.weekly), b.window, b.weekly, now));
-      }
+    for (const r of agyCardRows(u, now)) {
+      rows.append(gaugeRow(r.label, r.window, r.weekly, now));
     }
     this.el.append(head(agyColor(now), PLAN_TEXT.agyTitle, agySubtitle(u, now)), rows);
   }

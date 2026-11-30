@@ -311,6 +311,7 @@ function planSection(status: HookStatus): HTMLElement {
     }
     if (!status.agyPlanRelayInstalled) {
       settings.showAgyPlanInNotch = false;
+      settings.showAgyPlanInCompactIsland = false;
     }
     redraw();
   };
@@ -363,6 +364,21 @@ function planSection(status: HookStatus): HTMLElement {
         });
       }
     });
+    const swAgyCompact = toggle(settings.showAgyPlanInCompactIsland, (on) => {
+      if (!on) {
+        settings.showAgyPlanInCompactIsland = false;
+        void save();
+      } else if (status.agyPlanRelayInstalled) {
+        settings.showAgyPlanInCompactIsland = true;
+        void save();
+      } else {
+        void reviewChange(body, AGY_STATUS_LINE_CHANGE, true, () => void rebuild(), () => {
+          settings.agyPlanRelayInstalled = true;
+          settings.showAgyPlanInCompactIsland = true;
+          void save().then(rebuild);
+        });
+      }
+    });
     body.append(
       h("div", {
         class: "hint",
@@ -390,6 +406,7 @@ function planSection(status: HookStatus): HTMLElement {
       h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.agy }),
       h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.agyCli }),
       h("div", { class: "row" }, h("label", { text: PLAN_SETTINGS_TEXT.showAgy }), swAgy),
+      h("div", { class: "row" }, h("label", { text: PLAN_SETTINGS_TEXT.showClaudeCompact }), swAgyCompact),
       h("div", { class: "row" },
         h("label", { text: t("Antigravity relay") }),
         statusDot(status.agyPlanRelayInstalled),

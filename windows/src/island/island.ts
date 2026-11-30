@@ -25,9 +25,10 @@ import { UploadCanvas } from "../upload/canvas";
 import { USC, UploadSeq, uploadProgressCurve } from "../upload/sequence";
 import { dominantPct, planColor } from "../core/plan";
 import { language, t, tl } from "../i18n/i18n";
-import { claudeCompactPillVisible, closePlanCard, openPlanColor, planCardOpen } from "../views/usage";
+import { agyCompactPillVisible, claudeCompactPillVisible, closePlanCard, openPlanColor, planCardOpen } from "../views/usage";
 import { buildHeader, buildViews, type ViewActions, type ViewHost } from "../views/views";
-import { h } from "../views/dom";
+import { h, svg } from "../views/dom";
+import { ICONS } from "../views/icons";
 import { buildSessionDropList, type SessionDropList } from "../views/session-drop";
 import { DROP_TEXT_RIGHT_WITH_LIST, dropTargetAt, dropTargets } from "../core/launch";
 import { IslandStateMachine } from "./fsm";
@@ -89,9 +90,12 @@ export class Island {
   /** The size the window was last folded to, so a new one is only sent on a change. */
   private collapsedTo = { w: 0, h: 0 };
   private countdown!: HTMLElement;
+  private compactPlans!: HTMLElement;
   private compactPlan!: HTMLElement;
   private compactPlanDot!: HTMLElement;
   private compactPlanLabel!: HTMLElement;
+  private compactAgyPlan!: HTMLElement;
+  private compactAgyPlanLabel!: HTMLElement;
   private wakeStrip!: HTMLElement;
 
   private header!: ViewHost;
@@ -343,6 +347,7 @@ export class Island {
       "button",
       {
         id: "compact-plan",
+        class: "compact-plan",
         title: tl("Claude plan usage"),
         onmousedown: (e) => {
           e.stopPropagation();
@@ -350,12 +355,32 @@ export class Island {
         onclick: (e) => {
           e.stopPropagation();
           const me = e as MouseEvent;
-          if (me.button === 0) this.openClaudePlan();
+          if (me.button === 0) this.openPlan("claude");
         },
       },
       this.compactPlanDot,
       this.compactPlanLabel,
     );
+    this.compactAgyPlanLabel = h("span", { class: "compact-plan-label" });
+    this.compactAgyPlan = h(
+      "button",
+      {
+        id: "compact-agy-plan",
+        class: "compact-plan",
+        title: tl("Antigravity plan usage"),
+        onmousedown: (e) => {
+          e.stopPropagation();
+        },
+        onclick: (e) => {
+          e.stopPropagation();
+          const me = e as MouseEvent;
+          if (me.button === 0) this.openPlan("antigravity");
+        },
+      },
+      h("i", { class: "compact-plan-icon" }, svg(ICONS.agySpark, 9)),
+      this.compactAgyPlanLabel,
+    );
+    this.compactPlans = h("div", { id: "compact-plans" }, this.compactPlan, this.compactAgyPlan);
 
     this.header = buildHeader(actions);
     this.views = buildViews(actions, () => this.animateGeometry(false));
@@ -391,7 +416,7 @@ export class Island {
       this.botGlow,
       this.botCanvas,
       this.miniGrid,
-      this.compactPlan,
+      this.compactPlans,
       this.clockEl,
       this.closedEl,
       this.countdown,
@@ -489,16 +514,20 @@ export class Island {
     if (UploadSeq.isActive && !UPLOAD_VIEWS.has(view)) UploadSeq.deactivate();
   }
 
-  /** Click on compact plan gauge: opens the Claude plan card on the overview. */
-  openClaudePlan() {
+  /** Click on a compact plan gauge: opens its plan card on the overview. */
+  openPlan(kind: "claude" | "antigravity" = "claude") {
     Sound.resume();
     State.lastActivity = performance.now();
     this.fsm.userInteracted();
-    State.planDetailIsCodex = false;
+    State.planDetailKind = kind;
     State.showingPlanDetail = true;
     this.fsm.forceHome();
     this.expand("overview");
     State.notify();
+  }
+
+  openClaudePlan() {
+    this.openPlan("claude");
   }
 
   expand(view: IslandViewName) {
@@ -1533,17 +1562,31 @@ export class Island {
       }
     }
 
-    // Compact Claude plan indicator
-    const showPlan = claudeCompactPillVisible();
-    this.compactPlan.style.opacity = showPlan ? "1" : "0";
-    this.compactPlan.style.pointerEvents = showPlan ? "auto" : "none";
-    if (showPlan) {
+    // Compact Claude and Antigravity plan indicators
+    const s = State.settings;
+    const claudeEnabled = s.showPlanInCompactIsland && s.planRelayInstalled;
+    const agyEnabled = s.showAgyPlanInCompactIsland && s.agyPlanRelayInstalled;
+    const showClaude = claudeCompactPillVisible();
+    const showAgy = agyCompactPillVisible();
+    const anyShown = showClaude || showAgy;
+    this.compactPlans.style.opacity = anyShown ? "1" : "0";
+    this.compactPlan.style.display = claudeEnabled ? "flex" : "none";
+    this.compactPlan.style.pointerEvents = showClaude ? "auto" : "none";
+    this.compactAgyPlan.style.display = agyEnabled ? "flex" : "none";
+    this.compactAgyPlan.style.pointerEvents = showAgy ? "auto" : "none";
+    if (anyShown) {
       const others = State.otherTasks.slice(0, 4);
-      this.compactPlan.style.right = others.length > 0 ? "58px" : "20px";
-      const pct = dominantPct(State.planUsage);
-      const color = planColor(pct);
-      this.compactPlan.style.setProperty("--plan", color);
-      this.compactPlanLabel.textContent = pct != null ? `${Math.round(pct)}%` : "—";
+      this.compactPlans.style.right = others.length > 0 ? "58px" : "20px";
+      if (showClaude) {
+        const pct = dominantPct(State.planUsage);
+        this.compactPlan.style.setProperty("--plan", planColor(pct));
+        this.compactPlanLabel.textContent = pct != null ? `${Math.round(pct)}%` : "—";
+      }
+      if (showAgy) {
+        const pct = dominantPct(State.agyPlanUsage);
+        this.compactAgyPlan.style.setProperty("--plan", planColor(pct));
+        this.compactAgyPlanLabel.textContent = pct != null ? `${Math.round(pct)}%` : "—";
+      }
     }
 
     this.updateClock();
