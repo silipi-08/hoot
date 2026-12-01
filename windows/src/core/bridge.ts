@@ -340,6 +340,10 @@ export const Bridge = {
   /** Writes ~/.gemini/antigravity-cli/settings.json after preview confirmation. */
   agyStatusLineApply: (install: boolean, fingerprint: string) =>
     callOrThrow<string>("agy_status_line_apply", { install, fingerprint }),
+  /** Live Claude plan limits via Anthropic's OAuth usage endpoint (claude_plan.rs). */
+  claudePlanUsage: () => call<unknown>("claude_plan_usage"),
+  /** Live Antigravity plan limits via background `agy` statusLine capture (agy_plan.rs). */
+  agyPlanUsage: () => call<unknown>("agy_plan_usage"),
   /**
    * Asks the Codex CLI (`codex app-server`) for its plan limits, as Codex's
    * /status does. The raw `account/rateLimits/read` result, or null when Codex

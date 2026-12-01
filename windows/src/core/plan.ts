@@ -79,14 +79,25 @@ const asObj = (v: unknown): Record<string, unknown> | null =>
 
 function parseClaudeWindow(raw: unknown, now: number): PlanWindow | undefined {
   const w = asObj(raw);
-  const pct = w?.used_percentage;
-  const epoch = w?.resets_at;
-  if (!isNum(pct) || !isNum(epoch)) return undefined;
+  const pct = isNum(w?.used_percentage) ? w.used_percentage : w?.utilization;
+  const rawReset = w?.resets_at;
   // Anything outside 0–200 is not a percentage; 100–200 is a plan over its limit, shown full.
-  if (pct < 0 || pct > 200) return undefined;
-  // resets_at is epoch seconds. A date more than 400 days away is milliseconds in disguise.
-  if (epoch <= 0 || epoch * 1000 > now + 400 * DAY_MS) return undefined;
-  return { usedPct: Math.min(100, pct), resetsAt: epoch * 1000 };
+  if (!isNum(pct) || pct < 0 || pct > 200) return undefined;
+  let resetsAt: number;
+  if (isNum(rawReset)) {
+    // resets_at is epoch seconds. A date more than 400 days away is milliseconds in disguise.
+    if (rawReset <= 0 || rawReset * 1000 > now + 400 * DAY_MS) return undefined;
+    resetsAt = rawReset * 1000;
+  } else if (typeof rawReset === "string" && rawReset) {
+    const ms = Date.parse(rawReset);
+    if (!Number.isFinite(ms) || ms <= 0 || ms > now + 400 * DAY_MS) return undefined;
+    resetsAt = ms;
+  } else if ((rawReset === null || rawReset === undefined) && pct === 0) {
+    resetsAt = 0;
+  } else {
+    return undefined;
+  }
+  return { usedPct: Math.min(100, pct), resetsAt };
 }
 
 /** ClaudePlanGauge.parse: `rate_limits` of a status line call, or null when it holds neither window. */
@@ -249,6 +260,7 @@ export function ageLabel(updatedAt: number, now = Date.now()): string {
 
 /** "in 1 h 20" / "in 5 min" for the 5-hour window, "Mon 9:00" for the week. */
 export function resetLabel(w: PlanWindow, weekly: boolean, now = Date.now()): string {
+  if (w.resetsAt === 0 && w.usedPct === 0) return PLAN_TEXT.none;
   const secs = (w.resetsAt - now) / 1000;
   if (secs <= 0) return PLAN_TEXT.resetting;
   if (weekly) {
@@ -290,6 +302,18 @@ export function codexResetsLabel(u: CodexPlanUsage | null): string {
 
 /** How long a Codex answer stays good before the pill asks again (as on the Mac). */
 export const CODEX_STALE_MS = 60_000;
+
+/** Background refresh threshold (3.5 min, checked every 60 s -> always <= 4.5 min stale). */
+export const PLAN_AUTO_STALE_MS = 210_000;
+/** On-click refresh threshold (1 min). */
+export const PLAN_CLICK_STALE_MS = 60_000;
+
+/** True when plan numbers are missing or older than `maxAgeMs`. */
+export const planIsStale = (
+  u: PlanUsage | null,
+  maxAgeMs = PLAN_AUTO_STALE_MS,
+  now = Date.now(),
+): boolean => !u || now - u.updatedAt >= maxAgeMs;
 
 /** True when the Codex numbers are missing or older than a minute. */
 export const codexIsStale = (u: CodexPlanUsage | null, now = Date.now()): boolean =>

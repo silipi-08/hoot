@@ -11,9 +11,9 @@
 
 import { Bridge } from "../core/bridge";
 import {
-  PLAN_TEXT, agySubtitle, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct,
-  effectivePct, parseCodexPlan, pillLabel, planColor, resetLabel,
-  type AgyPlanUsage, type CodexPlanUsage, type PlanUsage, type PlanWindow,
+  PLAN_AUTO_STALE_MS, PLAN_CLICK_STALE_MS, PLAN_TEXT, agySubtitle, claudeSubtitle, codexIsStale, codexResetsLabel,
+  codexSubtitle, dominantPct, effectivePct, parseAgyPlan, parseClaudePlan, parseCodexPlan, pillLabel, planColor,
+  planIsStale, resetLabel, type AgyPlanUsage, type CodexPlanUsage, type PlanUsage, type PlanWindow,
 } from "../core/plan";
 import { State } from "../core/state";
 import { clear, dot, h, svg } from "./dom";
@@ -92,8 +92,9 @@ function setStoredUsage<T extends PlanUsage>(
   extraSame = true,
 ): void {
   const same = extraSame && JSON.stringify([current?.fiveHour, current?.sevenDay]) === JSON.stringify([next.fiveHour, next.sevenDay]);
+  const ageMoved = !current || next.updatedAt - current.updatedAt >= 60_000;
   assign(next);
-  if (!same) {
+  if (!same || ageMoved) {
     try {
       window.localStorage?.setItem(storeKey, JSON.stringify(next));
     } catch {
@@ -139,18 +140,64 @@ export function storedAgyPlanUsage(): string | null {
   }
 }
 
-// ── Codex numbers ─────────────────────────────────────────────────────────────
+// ── Background & on-click refresh ─────────────────────────────────────────────
 
+let claudeInFlight = false;
+let claudeLastAttempt = 0;
+let agyInFlight = false;
+let agyLastAttempt = 0;
 let codexInFlight = false;
+let codexLastAttempt = 0;
+let planPollerStarted = false;
+
+/** Refreshes Claude plan limits from the live OAuth endpoint when stale. */
+export function refreshClaudePlanUsage(maxAgeMs = PLAN_CLICK_STALE_MS): void {
+  const now = Date.now();
+  if (claudeInFlight || State.paused || !planIsStale(State.planUsage, maxAgeMs, now)) return;
+  if (now - claudeLastAttempt < maxAgeMs) return;
+  claudeInFlight = true;
+  claudeLastAttempt = now;
+  void Bridge.claudePlanUsage()
+    .then((result) => {
+      const usage = parseClaudePlan(result);
+      if (usage) setClaudePlanUsage(usage);
+    })
+    .finally(() => {
+      claudeInFlight = false;
+    });
+}
+
+/** Refreshes Antigravity plan limits via background `agy` statusLine capture when stale. */
+export function refreshAgyPlanUsage(maxAgeMs = PLAN_CLICK_STALE_MS): void {
+  const now = Date.now();
+  if (agyInFlight || State.paused || !planIsStale(State.agyPlanUsage, maxAgeMs, now)) return;
+  if (now - agyLastAttempt < maxAgeMs) return;
+  agyInFlight = true;
+  agyLastAttempt = now;
+  void Bridge.agyPlanUsage()
+    .then((result) => {
+      if (!result || typeof result !== "object") return;
+      const raw = result as { quota?: unknown; plan_tier?: unknown };
+      const usage = parseAgyPlan(raw.quota, raw.plan_tier);
+      if (usage) setAgyPlanUsage(usage);
+    })
+    .finally(() => {
+      agyInFlight = false;
+    });
+}
 
 /**
- * Asks Codex again when the numbers are missing or older than a minute. Only
- * from the pill (shown or clicked), never on a timer, and never while paused:
+ * Asks Codex again when the numbers are missing or stale, never while paused:
  * `codex app-server` talks to Codex's own service.
  */
-export function refreshCodexPlanUsage(): void {
-  if (codexInFlight || State.paused || !codexIsStale(State.codexPlanUsage)) return;
+export function refreshCodexPlanUsage(maxAgeMs?: number): void {
+  const now = Date.now();
+  const stale = maxAgeMs == null ? codexIsStale(State.codexPlanUsage, now) : planIsStale(State.codexPlanUsage, maxAgeMs, now);
+  if (codexInFlight || State.paused || !stale) return;
+  const cooldown = maxAgeMs ?? 60_000;
+  if (now - codexLastAttempt < cooldown) return;
   codexInFlight = true;
+  codexLastAttempt = now;
   void Bridge.codexPlanUsage()
     .then((result) => {
       const usage = parseCodexPlan(result);
@@ -162,6 +209,29 @@ export function refreshCodexPlanUsage(): void {
     .finally(() => {
       codexInFlight = false;
     });
+}
+
+/** Refreshes whichever plan meters are enabled in Settings when their data is stale. */
+export function refreshAllPlanUsage(maxAgeMs = PLAN_AUTO_STALE_MS): void {
+  if (State.paused) return;
+  const s = State.settings;
+  if ((s.showPlanInNotch || s.showPlanInCompactIsland) && s.planRelayInstalled) {
+    refreshClaudePlanUsage(maxAgeMs);
+  }
+  if ((s.showAgyPlanInNotch || s.showAgyPlanInCompactIsland) && s.agyPlanRelayInstalled) {
+    refreshAgyPlanUsage(maxAgeMs);
+  }
+  if (s.showCodexPlanInNotch) {
+    refreshCodexPlanUsage(maxAgeMs);
+  }
+}
+
+/** Keeps enabled plan meters updated at least every 5 min without terminal activity. */
+export function startPlanUsagePoller(): void {
+  if (planPollerStarted) return;
+  planPollerStarted = true;
+  window.setTimeout(() => refreshAllPlanUsage(PLAN_AUTO_STALE_MS), 4_000);
+  window.setInterval(() => refreshAllPlanUsage(PLAN_AUTO_STALE_MS), 60_000);
 }
 
 // ── Pill ──────────────────────────────────────────────────────────────────────
@@ -191,6 +261,8 @@ export function buildPlanPill(kindArg: PlanKind | boolean): PlanPill {
       State.planDetailKind = kind;
       State.showingPlanDetail = !open;
       if (kind === "codex") refreshCodexPlanUsage();
+      else if (kind === "claude") refreshClaudePlanUsage();
+      else if (kind === "antigravity") refreshAgyPlanUsage();
       State.notify();
     },
   }, dotEl, label);

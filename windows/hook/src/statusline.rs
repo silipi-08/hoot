@@ -77,6 +77,54 @@ pub fn run(agent: &str) -> ! {
     std::process::exit(0);
 }
 
+/// Captures only `quota` (when non-empty) and `plan_tier` into the path named by
+/// `HOOT_STATUSLINE_CAPTURE`, without touching the named pipe or writing stdout.
+pub fn run_capture() -> ! {
+    let dest = std::env::var_os("HOOT_STATUSLINE_CAPTURE").filter(|v| !v.is_empty());
+    let Some(dest) = dest.map(PathBuf::from) else {
+        std::process::exit(0);
+    };
+    let mut raw = Vec::new();
+    let _ = std::io::stdin().read_to_end(&mut raw);
+    if raw.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        raw.drain(..3);
+    }
+    if let Some(body) = serde_json::from_slice::<serde_json::Value>(&raw)
+        .ok()
+        .and_then(|v| capture_payload(v.as_object()?))
+    {
+        write_capture_atomic(&dest, body.as_bytes());
+    }
+    std::process::exit(0);
+}
+
+fn write_capture_atomic(dest: &Path, body: &[u8]) {
+    let tmp = dest.with_extension(format!("tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, body).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    if std::fs::rename(&tmp, dest).is_err() {
+        std::thread::sleep(Duration::from_millis(20));
+        if std::fs::rename(&tmp, dest).is_err() {
+            let _ = std::fs::write(dest, body);
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+/// Sanitizes status line JSON for silent background capture: non-empty `quota`
+/// plus optional string `plan_tier`, stripping cwd/email/transcript fields.
+pub fn capture_payload(map: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    let quota = map.get("quota").filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))?;
+    let mut value = serde_json::json!({
+        "quota": quota,
+        "plan_tier": map.get("plan_tier").filter(|v| v.is_string()).cloned().unwrap_or(serde_json::Value::Null),
+    });
+    truncate_strings(&mut value);
+    Some(value.to_string())
+}
+
 /// The one line the app gets from a status line call: the limits and which
 /// session they came from, nothing else (no cwd, no model, no transcript).
 /// Without limits — API-key users — there is nothing to send.
@@ -330,6 +378,34 @@ mod tests {
         assert!(v.get("transcript_path").is_none());
         assert!(agy_payload(serde_json::json!({ "session_id": "agy-1" }).as_object().unwrap()).is_none());
         assert!(agy_payload(serde_json::json!({ "quota": "bad" }).as_object().unwrap()).is_none());
+    }
+
+    #[test]
+    fn capture_payload_requires_non_empty_quota_and_strips_context() {
+        assert!(capture_payload(serde_json::json!({ "quota": {} }).as_object().unwrap()).is_none());
+        assert!(capture_payload(serde_json::json!({ "plan_tier": "Pro" }).as_object().unwrap()).is_none());
+
+        let input = serde_json::json!({
+            "session_id": "agy-1",
+            "cwd": "/secret/work",
+            "email": "user@example.com",
+            "transcript_path": "/home/me/.gemini/transcript.jsonl",
+            "plan_tier": "Google AI Pro",
+            "quota": {
+                "gemini-5h": {
+                    "remaining_fraction": 0.78,
+                    "reset_time": "2026-12-01T13:32:52Z"
+                }
+            }
+        });
+        let raw = capture_payload(input.as_object().unwrap()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(v["plan_tier"], "Google AI Pro");
+        assert_eq!(v["quota"]["gemini-5h"]["remaining_fraction"], 0.78);
+        assert!(v.get("cwd").is_none());
+        assert!(v.get("email").is_none());
+        assert!(v.get("transcript_path").is_none());
+        assert!(v.get("session_id").is_none());
     }
 
     #[cfg(unix)]

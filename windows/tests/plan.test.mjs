@@ -5,8 +5,9 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  agySubtitle, claudeSubtitle, codexIsStale, codexResetsLabel, codexSubtitle, dominantPct, effectivePct,
-  parseAgyPlan, parseClaudePlan, parseCodexPlan, pillLabel, planColor, resetLabel, restoreAgyPlanUsage, restorePlanUsage,
+  PLAN_AUTO_STALE_MS, PLAN_CLICK_STALE_MS, agySubtitle, claudeSubtitle, codexIsStale, codexResetsLabel,
+  codexSubtitle, dominantPct, effectivePct, parseAgyPlan, parseClaudePlan, parseCodexPlan, pillLabel, planColor,
+  planIsStale, resetLabel, restoreAgyPlanUsage, restorePlanUsage,
 } from "../src/core/plan.ts";
 import { emit } from "./tauri.mjs";
 import { registerHookHandlers } from "../src/island/hooks.ts";
@@ -351,4 +352,29 @@ test("agyCardRows prioritizes Gemini, avoids duplicate 3P labels and distinguish
   assert.deepEqual(rows.map((r) => r.label), ["Gem 5h", "Gem 7d", "3P 7d"]);
   assert.equal(new Set(rows.map((r) => r.label)).size, 3);
   assert.equal(agyBucketLabel("3p-weekly", true, 1), "3P");
+});
+
+test("parseClaudePlan accepts ISO resets_at, utilization field, and 0% without reset time", () => {
+  const iso = new Date(NOW + 5400_000).toISOString();
+  const u = claude({
+    five_hour: { utilization: 0, resets_at: null },
+    seven_day: { utilization: 48.5, resets_at: iso },
+  });
+  assert.equal(u.fiveHour.usedPct, 0);
+  assert.equal(u.fiveHour.resetsAt, 0);
+  assert.equal(resetLabel(u.fiveHour, false, NOW), "—");
+  assert.equal(u.sevenDay.usedPct, 48.5);
+  assert.equal(u.sevenDay.resetsAt, Date.parse(iso));
+
+  // Non-zero windows still require a valid reset timestamp.
+  assert.equal(claude({ five_hour: { used_percentage: 12, resets_at: null } }), null);
+  assert.equal(claude({ five_hour: { used_percentage: 12, resets_at: 0 } }), null);
+});
+
+test("planIsStale distinguishes background auto-poll and manual click intervals", () => {
+  assert.equal(planIsStale(null, PLAN_AUTO_STALE_MS, NOW), true);
+  assert.equal(planIsStale({ updatedAt: NOW - (PLAN_CLICK_STALE_MS - 1) }, PLAN_CLICK_STALE_MS, NOW), false);
+  assert.equal(planIsStale({ updatedAt: NOW - PLAN_CLICK_STALE_MS }, PLAN_CLICK_STALE_MS, NOW), true);
+  assert.equal(planIsStale({ updatedAt: NOW - (PLAN_AUTO_STALE_MS - 1) }, PLAN_AUTO_STALE_MS, NOW), false);
+  assert.equal(planIsStale({ updatedAt: NOW - PLAN_AUTO_STALE_MS }, PLAN_AUTO_STALE_MS, NOW), true);
 });

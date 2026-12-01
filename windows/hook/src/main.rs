@@ -118,6 +118,9 @@ fn main() {
     if std::env::args().skip(1).any(|a| a == "--statusline") {
         statusline::run(&args.agent);
     }
+    if std::env::args().skip(1).any(|a| a == "--statusline-capture") {
+        statusline::run_capture();
+    }
     let mut raw = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut raw);
     let env = |key: &str| std::env::var(key).ok();

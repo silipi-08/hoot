@@ -3,6 +3,7 @@
 mod agent_hooks;
 mod agents;
 mod agy_approvals;
+mod agy_plan;
 mod agy_rules;
 mod chat;
 mod chat_sessions;
@@ -10,6 +11,7 @@ mod island_look;
 mod fullscreen;
 mod claude;
 mod claude_code;
+mod claude_plan;
 mod cli_relay;
 mod codex_plan;
 mod config_file;
@@ -556,6 +558,18 @@ fn agy_status_line_apply(
     Ok(backup)
 }
 
+/// Live Claude plan usage via Anthropic's OAuth usage endpoint (claude_plan.rs).
+#[tauri::command]
+async fn claude_plan_usage() -> Option<serde_json::Value> {
+    claude_plan::read().await
+}
+
+/// Live Antigravity plan usage via a brief background `agy` statusLine capture (agy_plan.rs).
+#[tauri::command]
+async fn agy_plan_usage() -> Option<serde_json::Value> {
+    tauri::async_runtime::spawn_blocking(agy_plan::read).await.ok().flatten()
+}
+
 /// Codex plan usage, asked of the Codex CLI (`codex app-server`) when its pill
 /// shows. Off the main thread: it can take a few seconds.
 #[tauri::command]
@@ -1021,6 +1035,8 @@ pub fn run() {
             status_line_apply,
             agy_status_line_preview,
             agy_status_line_apply,
+            claude_plan_usage,
+            agy_plan_usage,
             codex_plan_usage,
             approval_decision,
             approval_answer,

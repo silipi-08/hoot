@@ -25,7 +25,10 @@ import { UploadCanvas } from "../upload/canvas";
 import { USC, UploadSeq, uploadProgressCurve } from "../upload/sequence";
 import { dominantPct, planColor } from "../core/plan";
 import { language, t, tl } from "../i18n/i18n";
-import { agyCompactPillVisible, claudeCompactPillVisible, closePlanCard, openPlanColor, planCardOpen } from "../views/usage";
+import {
+  agyCompactPillVisible, claudeCompactPillVisible, closePlanCard, openPlanColor, planCardOpen, refreshAgyPlanUsage,
+  refreshClaudePlanUsage,
+} from "../views/usage";
 import { buildHeader, buildViews, type ViewActions, type ViewHost } from "../views/views";
 import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
@@ -535,6 +538,8 @@ export class Island {
     this.fsm.userInteracted();
     State.planDetailKind = kind;
     State.showingPlanDetail = true;
+    if (kind === "claude") refreshClaudePlanUsage();
+    else refreshAgyPlanUsage();
     this.fsm.forceHome();
     this.expand("overview");
     State.notify();
