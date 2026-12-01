@@ -21,7 +21,6 @@ import {
 } from "../core/pills";
 import { h, clear } from "../views/dom";
 import { startHub, type PageId } from "../hub/shell";
-import { FLOW_PAGE_RENDERERS } from "../hub/pages";
 import { claudeModelControl } from "./claude-models";
 import { agentsSection } from "./agents";
 import { phoneSection } from "./phone";
@@ -1579,7 +1578,8 @@ async function main() {
   applyDirection();
   hub = await startHub(windowRoot, {
     version,
-    flowPages: FLOW_PAGE_RENDERERS,
+    flowPages: {},
+    hideFlow: true,
     renderNotch: async (page, container) => {
       notchPage = page;
       root = container;

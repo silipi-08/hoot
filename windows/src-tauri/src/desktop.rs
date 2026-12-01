@@ -277,27 +277,13 @@ fn body_disc() -> MouseShape {
 /// island's webview, then only shown and hidden. Nothing is created where the
 /// feature is off.
 pub fn setup(app: &AppHandle) {
-    let mut mode = platform::desktop_mode();
-    if mode != DesktopMode::Off {
-        match create_window(app, mode) {
-            Some(win) if platform::prepare_desktop_window(&win, mode) => {}
-            Some(win) => {
-                let _ = win.destroy();
-                mode = DesktopMode::Off;
-            }
-            None => mode = DesktopMode::Off,
-        }
-    }
-    crate::log::line(format!("desktop Mochi: {}", mode.as_str()));
+    let mode = DesktopMode::Off;
+    crate::log::line("desktop Mochi: off (disabled)");
     let desktop = Arc::new(Desktop::new(mode));
-    app.manage(desktop.clone());
-    // Nothing takes the mouse until he is out.
-    refresh(app, &desktop);
-    if mode == DesktopMode::Poll {
-        spawn_poll(app.clone(), desktop);
-    }
+    app.manage(desktop);
 }
 
+#[allow(dead_code)]
 fn page_url(app: &AppHandle) -> WebviewUrl {
     #[cfg(dev)]
     if let Some(mut base) = app.config().build.dev_url.clone() {
@@ -308,6 +294,7 @@ fn page_url(app: &AppHandle) -> WebviewUrl {
     WebviewUrl::App("mochi.html".into())
 }
 
+#[allow(dead_code)]
 fn create_window(app: &AppHandle, _mode: DesktopMode) -> Option<WebviewWindow> {
     let mut builder = WebviewWindowBuilder::new(app, LABEL, page_url(app))
         .additional_browser_args(crate::BROWSER_ARGS)
@@ -633,6 +620,7 @@ async fn finish_drop(app: &AppHandle, d: &Desktop, pos: (f64, f64), from: Source
 
 /// Runs only while he is awake on the desktop or being carried: click-through
 /// from the body hit test, the cursor for his eyes, and the drag.
+#[allow(dead_code)]
 fn spawn_poll(app: AppHandle, d: Arc<Desktop>) {
     std::thread::spawn(move || loop {
         d.gate.wait_until_active();

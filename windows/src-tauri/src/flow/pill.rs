@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow};
 
 use super::store::Edge;
 use crate::platform::{self, DesktopMode};
@@ -80,6 +80,7 @@ impl Pill {
     }
 }
 
+#[allow(dead_code)]
 fn page_url(app: &AppHandle) -> WebviewUrl {
     #[cfg(dev)]
     if let Some(mut base) = app.config().build.dev_url.clone() {
@@ -90,55 +91,10 @@ fn page_url(app: &AppHandle) -> WebviewUrl {
     WebviewUrl::App("pill.html".into())
 }
 
-/// Creates the pill's window, hidden. Before the island, for WebView2's sake
-/// (see create_settings_window in lib.rs).
+/// Flow pill is disabled on Hoot to avoid keeping an unused WebView2 renderer alive.
 pub fn setup(app: &AppHandle) {
-    let mut mode = platform::desktop_mode();
-    if mode == DesktopMode::Off {
-        crate::log::line("flow pill: no way to place it on this desktop");
-    } else {
-        let park = cfg!(windows);
-        let mut builder = WebviewWindowBuilder::new(app, LABEL, page_url(app))
-            .additional_browser_args(crate::BROWSER_ARGS)
-            .title("Hoot")
-            .inner_size(BOTTOM.0, BOTTOM.1)
-            .resizable(cfg!(target_os = "linux"))
-            .decorations(false)
-            .transparent(true)
-            .shadow(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .visible_on_all_workspaces(true)
-            .focused(false)
-            .maximizable(false)
-            .minimizable(false)
-            .closable(false)
-            .disable_drag_drop_handler()
-            .focusable(false)
-            .visible(park);
-        if park {
-            builder = builder.position(PARKED.0 as f64, PARKED.1 as f64);
-        }
-        match builder.build() {
-            Ok(win) => {
-                // Windows: prepare_pill_window also makes the idle window
-                // click-through. Not here for every system: on Linux the
-                // window is not realized yet, and tao unwraps its GdkWindow.
-                if !platform::prepare_pill_window(&win, mode) {
-                    let _ = win.destroy();
-                    mode = DesktopMode::Off;
-                } else if park {
-                    let _ = win.set_position(PhysicalPosition::new(PARKED.0, PARKED.1));
-                }
-            }
-            Err(err) => {
-                crate::log::line(format!("flow pill window failed: {err}"));
-                mode = DesktopMode::Off;
-            }
-        }
-    }
     let pill = Arc::new(Pill {
-        mode,
+        mode: DesktopMode::Off,
         state: Mutex::new(PillState { phase: "idle".into(), edge: "bottom".into(), ..Default::default() }),
         hot: Mutex::new(Vec::new()),
         shown: AtomicBool::new(false),
@@ -148,11 +104,8 @@ pub fn setup(app: &AppHandle) {
         poll: (Mutex::new(false), Condvar::new()),
         announce_seq: std::sync::atomic::AtomicU64::new(1),
     });
-    app.manage(pill.clone());
-    show(app, &pill, false);
-    if mode == DesktopMode::Poll {
-        spawn_poll(app.clone(), pill);
-    }
+    app.manage(pill);
+    crate::log::line("flow pill: disabled (no webview created)");
 }
 
 /// A dictation is under way: the microphone is Flow's.
@@ -347,6 +300,7 @@ pub fn set_hot(app: &AppHandle, rects: Vec<(f64, f64, f64, f64)>) {
 
 /// Windows: ~30 times a second while the pill shows, the window takes the
 /// mouse only over the pill and its bubble.
+#[allow(dead_code)]
 fn spawn_poll(app: AppHandle, pill: Arc<Pill>) {
     std::thread::spawn(move || {
         let mut ignoring: Option<bool> = Some(true);

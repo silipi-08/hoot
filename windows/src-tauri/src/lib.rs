@@ -195,6 +195,9 @@ fn set_collapsed(app: AppHandle, shared: State<Shared>, collapsed: bool, width: 
     island::apply_geometry(&app, &pref, collapsed.then_some(size));
     // The closed island must always take the mouse, and a resize invalidates the flag.
     island::refresh_click_through(&app, &shared.gate);
+    if let Some(win) = island::window(&app) {
+        webview_memory::set_low(&win, collapsed);
+    }
     shared.gate.set_active(!collapsed);
     platform::set_pointer_watch(!collapsed);
 }
@@ -848,6 +851,15 @@ pub const HUB_LABEL: &str = "settings";
 /// hidden afterwards. A WebView2 window created later — on the main thread or
 /// not — silently comes up blank in this app, so the window that works is the
 /// one that exists before the island's webview does.
+fn schedule_settings_suspend(win: tauri::WebviewWindow, delay_ms: u64) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+        if !hub_is_shown() {
+            webview_memory::set_suspended(&win, true);
+        }
+    });
+}
+
 fn create_settings_window(app: &AppHandle) {
     let url = settings_page_url(app);
     match WebviewWindowBuilder::new(app, HUB_LABEL, url)
@@ -869,6 +881,7 @@ fn create_settings_window(app: &AppHandle) {
                     let _ = this.hide();
                     set_hub_shown(&this, false);
                     webview_memory::set_low(&this, true);
+                    schedule_settings_suspend(this.clone(), 150);
                 }
                 // Minimised (a 0×0 resize on Windows) or back from it.
                 tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(true) => {
@@ -878,6 +891,7 @@ fn create_settings_window(app: &AppHandle) {
                 _ => {}
             });
             webview_memory::set_low(&win, true); // created hidden
+            schedule_settings_suspend(win, 3_000);
         }
         Err(err) => log::line(format!("Coucou window failed: {err}")),
     }
@@ -922,7 +936,7 @@ pub fn show_hub(app: &AppHandle, page: Option<&str>) {
         let _ = app.run_on_main_thread(move || {
             create_settings_window(&handle);
             if let Some(win) = handle.get_webview_window(HUB_LABEL) {
-                webview_memory::set_low(&win, false);
+                webview_memory::set_suspended(&win, false);
                 let _ = win.show();
                 let _ = win.set_focus();
                 set_hub_shown(&win, true);
@@ -930,10 +944,10 @@ pub fn show_hub(app: &AppHandle, page: Option<&str>) {
         });
         return;
     };
+    webview_memory::set_suspended(&win, false);
     if let Some(page) = page {
         let _ = win.emit("hub-page", page.to_string());
     }
-    webview_memory::set_low(&win, false);
     let _ = win.unminimize();
     let _ = win.show();
     let _ = win.set_focus();
@@ -1234,10 +1248,6 @@ pub fn run() {
                 // Login items written before 0.5 start Coucou without --autostart:
                 // writing it again adds it, so the window stays hidden at login.
                 let _ = handle.autolaunch().enable();
-            }
-            let open_window = flow::get(&handle).map(|f| f.store.lock().unwrap().prefs.open_at_launch).unwrap_or(true);
-            if open_window && !launched_at_login() {
-                show_hub(&handle, None);
             }
             Ok(())
         })

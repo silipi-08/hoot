@@ -77,6 +77,8 @@ export interface HubOptions {
   flowPages: Partial<Record<PageId, FlowPageRenderer>>;
   /** Draws the island's settings for one of the Notch pages into `container`. */
   renderNotch(page: PageId, container: HTMLElement): Promise<void>;
+  /** Omits Flow dictation / Notetaker / OK Coucou pages when disabled. */
+  hideFlow?: boolean;
 }
 
 const DEFAULT_STATUS: FlowStatus = {
@@ -102,7 +104,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   await onEvent<number[]>("flow-bands", (bands) => setVoiceLevel(Math.max(0, ...bands)));
   const shown = await FlowBridge.hubShown();
   if (shown !== null) setWindowShown(shown);
-  let current: PageId = "dictation";
+  const visibleNotchPages = opts.hideFlow ? NOTCH_PAGES.filter((p) => p.id !== "voice") : NOTCH_PAGES;
+  const visiblePages: PageDef[] = [...(opts.hideFlow ? [] : FLOW_PAGES), ...visibleNotchPages, ...MAIL_PAGES];
+  let current: PageId = opts.hideFlow ? "general" : "dictation";
   let activeAnchor: string | null = null;
   let searchHits: SettingsSearchHit[] = [];
   let status: FlowStatus = (await FlowBridge.status()) ?? DEFAULT_STATUS;
@@ -160,7 +164,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   }
 
   async function show(page: PageId, targetAnchor?: string) {
-    const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
+    const def = visiblePages.find((p) => p.id === page) ?? visiblePages[0];
     ctx.onLeave?.();
     ctx.onLeave = undefined;
     current = def.id;
@@ -241,8 +245,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     }
     return heading;
   };
-  group("Flow", FLOW_PAGES);
-  const notchGroup = group(t("Notch"), NOTCH_PAGES);
+  if (!opts.hideFlow) group("Flow", FLOW_PAGES);
+  const notchGroup = group(t("Notch"), visibleNotchPages);
   if (status.platform === "windows") group("Mail", MAIL_PAGES);
 
   function renderSearchResults() {
@@ -259,7 +263,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     searchClear.style.display = "";
     groupsContainer.style.display = "none";
     resultsContainer.style.display = "";
-    searchHits = searchSettings(query, (pageId) => ALL.find((p) => p.id === pageId)?.title() ?? pageId);
+    const allowed = new Set(visiblePages.map((p) => p.id));
+    searchHits = searchSettings(query, (pageId) => visiblePages.find((p) => p.id === pageId)?.title() ?? pageId)
+      .filter((hit) => allowed.has(hit.entry.page));
     if (searchHits.length === 0) {
       resultsContainer.append(h("div", { class: "hub-search-empty", text: t("No setting found") }));
       return;
@@ -312,33 +318,37 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (searchInput.value.trim()) renderSearchResults();
   });
 
-  side.append(h("div", { class: "spacer" }), statusLine, h("div", { class: "hub-version", text: `Coucou ${opts.version}` }));
+  if (opts.hideFlow) {
+    side.append(h("div", { class: "spacer" }), h("div", { class: "hub-version", text: `Hoot ${opts.version}` }));
+  } else {
+    side.append(h("div", { class: "spacer" }), statusLine, h("div", { class: "hub-version", text: `Hoot ${opts.version}` }));
+  }
 
   clear(root);
   root.append(side, h("main", { class: "hub-panel" }, scroll));
-  drawStatus();
+  if (!opts.hideFlow) drawStatus();
   await show(current);
 
   void onEvent<string>("hub-page", (page) => {
-    const id = (page === "settings" ? "flowsettings" : page) as PageId;
-    if (ALL.some((p) => p.id === id)) void show(id);
+    const id = (page === "settings" ? (opts.hideFlow ? "general" : "flowsettings") : page) as PageId;
+    if (visiblePages.some((p) => p.id === id)) void show(id);
   });
   void onEvent<FlowPrefs>("flow-prefs", (prefs) => {
     status = { ...status, prefs };
-    drawStatus();
+    if (!opts.hideFlow) drawStatus();
   });
   void onEvent<ModelsStatus>("speech-models", (models) => {
     status = { ...status, models };
-    drawStatus();
+    if (!opts.hideFlow) drawStatus();
   });
   return {
     redraw: () => {
-      for (const p of ALL) {
+      for (const p of visiblePages) {
         const label = labels.get(p.id);
         if (label) label.textContent = p.title();
       }
       notchGroup.textContent = t("Notch");
-      drawStatus();
+      if (!opts.hideFlow) drawStatus();
       void show(current);
     },
     current: () => current,

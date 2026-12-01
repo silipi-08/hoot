@@ -120,18 +120,8 @@ pub fn setup(app: &AppHandle) {
     // Sound left muted by a Coucou that quit while listening comes back.
     hush::setup();
     let flow = Arc::new(Flow { store: Mutex::new(Store::load()), running: Mutex::new(None) });
-    app.manage(flow.clone());
+    app.manage(flow);
     pill::setup(app);
-    let prefs = flow.store.lock().unwrap().prefs.clone();
-    pill::update(app, |s| {
-        s.edge = pill::edge_name(prefs.edge).into();
-        s.hide_idle = prefs.hide_pill;
-        s.key = key_id(prefs.key, &prefs.key_combo);
-    });
-    if prefs.enabled {
-        enable(app, &flow);
-    }
-    crate::voice::sync(app);
 }
 
 /// The key as the pages write it ("right_ctrl"…, "custom:AltLeft+ShiftLeft+KeyF"
@@ -493,7 +483,10 @@ pub fn flow_status(flow: State<Arc<Flow>>) -> FlowStatus {
 }
 
 #[tauri::command]
-pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
+pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) {
+    // Dictation & OK Coucou voice are disabled to save idle RAM.
+    prefs.enabled = false;
+    prefs.voice = false;
     let flow = flow.inner().clone();
     let before = {
         let mut store = flow.store.lock().unwrap();
