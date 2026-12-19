@@ -496,6 +496,21 @@
       "ko": "Claude 요금제 사용량",
       "ja": "Claude プランの使用状況"
     },
+    "Click Install hooks once more, then restart Antigravity: the hooks installed now make it ask before every step, even in Turbo.": {
+      "zh-Hans": "请再点一次“安装 Hooks”，然后重启 Antigravity：当前安装的 hooks 会让它在每一步前都询问，即使在 Turbo 模式下。",
+      "hi": "हुक इंस्टॉल करें पर एक बार और क्लिक करें, फिर Antigravity रीस्टार्ट करें: अभी लगे हुक उसे हर कदम से पहले पूछने पर मजबूर करते हैं, Turbo में भी।",
+      "es": "Haz clic otra vez en Instalar hooks y reinicia Antigravity: los hooks instalados ahora le hacen preguntar antes de cada paso, incluso en Turbo.",
+      "ar": "انقر على تثبيت الخطافات مرة أخرى، ثم أعِد تشغيل Antigravity: الخطافات المثبتة الآن تجعله يسأل قبل كل خطوة، حتى في وضع Turbo.",
+      "fr": "Clique encore une fois sur Installer les hooks, puis redémarre Antigravity : les hooks installés le font demander avant chaque étape, même en Turbo.",
+      "bn": "আবার হুক ইনস্টল করুন-এ ক্লিক করুন, তারপর Antigravity রিস্টার্ট করুন: এখন ইনস্টল থাকা হুক এটিকে প্রতিটি ধাপের আগে জিজ্ঞেস করায়, Turbo-তেও।",
+      "pt-BR": "Clique em Instalar hooks mais uma vez e reinicie o Antigravity: os hooks instalados agora o fazem perguntar antes de cada passo, até no Turbo.",
+      "ru": "Нажми «Установить хуки» ещё раз и перезапусти Antigravity: установленные сейчас хуки заставляют его спрашивать перед каждым шагом, даже в Turbo.",
+      "id": "Klik Pasang hooks sekali lagi, lalu mulai ulang Antigravity: hooks yang terpasang sekarang membuatnya bertanya sebelum setiap langkah, bahkan di Turbo.",
+      "de": "Klicke noch einmal auf Hooks installieren und starte Antigravity neu: Die jetzt installierten Hooks lassen es vor jedem Schritt fragen, auch im Turbo-Modus.",
+      "tr": "Hook'ları kur'a bir kez daha tıkla, ardından Antigravity'yi yeniden başlat: şu an kurulu hook'lar, Turbo'da bile her adımdan önce sormasına yol açıyor.",
+      "ko": "후크 설치를 한 번 더 누른 뒤 Antigravity를 다시 시작하세요. 지금 설치된 후크 때문에 Turbo에서도 매 단계마다 묻습니다.",
+      "ja": "もう一度「フックをインストール」をクリックしてから Antigravity を再起動してください。今のフックでは Turbo でも毎回確認されます。"
+    },
     "Close the island": {
       "zh-Hans": "关闭岛",
       "hi": "आइलैंड बंद करें",

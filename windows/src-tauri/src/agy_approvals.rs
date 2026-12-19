@@ -93,11 +93,18 @@ pub struct AgyApprovalsStatus {
     /// Coucou's PreToolUse hook gives Antigravity time to wait for a click: hooks
     /// written by an older Coucou (10 s) must be installed again.
     pub hooks_ready: bool,
+    /// Coucou's PreToolUse hook is there at all: with approvals off it must go, as its
+    /// "ask" makes Antigravity prompt for every tool, even in Turbo (agents.rs).
+    pub pre_tool_hook: bool,
 }
 
 fn status(enabled: bool) -> AgyApprovalsStatus {
-    let ready = pre_tool_timeout(&platform::home_dir()).is_some_and(|t| t >= HOOK_TIMEOUT);
-    AgyApprovalsStatus { enabled, hooks_ready: ready }
+    let timeout = pre_tool_timeout(&platform::home_dir());
+    AgyApprovalsStatus {
+        enabled,
+        hooks_ready: timeout.is_some_and(|t| t >= HOOK_TIMEOUT),
+        pre_tool_hook: timeout.is_some(),
+    }
 }
 
 #[tauri::command]

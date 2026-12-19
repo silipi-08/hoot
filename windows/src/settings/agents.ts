@@ -25,6 +25,7 @@ const TEXT = {
   get agyApprovalsOn() { return t("Before Antigravity runs a shell command that none of its rules covers, the notch asks you first: Allow, Deny or Reply in terminal. Antigravity waits up to 2 min, then asks in its terminal. Coucou can't see Antigravity's mode, so in Auto mode the notch also asks about commands Antigravity would have run on its own."); },
   get agyApprovalsOff() { return t("Antigravity asks for permission in its terminal, as usual."); },
   get agyApprovalsUpdate() { return t("Click Install hooks once more, then restart Antigravity: hooks from an older Coucou don't let it wait for your answer."); },
+  get agyApprovalsOffUpdate() { return t("Click Install hooks once more, then restart Antigravity: the hooks installed now make it ask before every step, even in Turbo."); },
   previewInstall: (name: string) => t("This is exactly what changes for {name}. Nothing else is touched.", { name }),
   get previewRemove() { return t("This removes Coucou's entries only. Everything else stays."); },
   backup: (to: string) => (to ? t("Backup → {path}", { path: to }) : t("No existing file — nothing to back up.")),
@@ -115,11 +116,12 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
    */
   function agyApprovalsRow(current: AgyApprovalsStatus): HTMLElement {
     const hint = h("div", { class: "hint" });
-    const update = h("div", { class: "notice warn", text: TEXT.agyApprovalsUpdate });
+    const update = h("div", { class: "notice warn" });
     const note = h("div", { class: "hint" });
     const show = (s: AgyApprovalsStatus) => {
       hint.textContent = s.enabled ? TEXT.agyApprovalsOn : TEXT.agyApprovalsOff;
-      update.style.display = s.enabled && !s.hooksReady ? "" : "none";
+      update.textContent = s.enabled ? TEXT.agyApprovalsUpdate : TEXT.agyApprovalsOffUpdate;
+      update.style.display = (s.enabled ? !s.hooksReady : s.preToolHook) ? "" : "none";
     };
     const box = h("input", { type: "checkbox" }) as HTMLInputElement;
     box.checked = current.enabled;

@@ -657,6 +657,8 @@ export interface AgyApprovalsStatus {
   enabled: boolean;
   /** Coucou's PreToolUse hook can wait for a click (120 s); older hooks (10 s) must be installed again. */
   hooksReady: boolean;
+  /** Coucou's PreToolUse hook is installed; with approvals off it makes Antigravity ask for every tool. */
+  preToolHook: boolean;
 }
 
 export interface AgentHookStatus {

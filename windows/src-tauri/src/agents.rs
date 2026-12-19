@@ -44,6 +44,9 @@ pub enum Shell {
 pub struct Relay {
     pub exe: String,
     pub windows: bool,
+    /// Antigravity's PreToolUse hook goes in only with Approve commands from the
+    /// notch on: its "ask" overrides Antigravity's own mode (Turbo too).
+    pub agy_pre_tool: bool,
 }
 
 impl Relay {
@@ -51,6 +54,7 @@ impl Relay {
         Self {
             exe: settings::hook_exe_path().to_string_lossy().to_string(),
             windows: cfg!(windows),
+            agy_pre_tool: settings::load().agy_approvals_enabled,
         }
     }
 
@@ -522,11 +526,12 @@ fn gemini_install(root: &Value, commands: &[(String, String, u64)]) -> Result<Va
 // Hooks are named groups at the top level; Coucou's is `coucou`. Tool events
 // take matcher groups, lifecycle events take handlers directly; timeouts are
 // in seconds. Merge and removal come from #298 (kobaltgit). The relay answers
-// PreToolUse with "ask" — Antigravity's own rules and prompt decide — unless
-// Approve commands from the notch is on and the island shows the command
-// (agy_approvals.rs): only a click on Allow there answers "allow". PreToolUse
-// gets 120 s so a card can wait for that click; it answers in a moment
-// otherwise. Hooks written with the old 10 s must be installed again.
+// PreToolUse with "ask" unless the island shows the command (agy_approvals.rs):
+// only a click on Allow there answers "allow". Antigravity takes that "ask" as
+// a prompt even in Turbo, so PreToolUse is installed only while Approve
+// commands from the notch is on. It gets 120 s so a card can wait for the
+// click; it answers in a moment otherwise. Hooks written with the old 10 s must
+// be installed again.
 
 const ANTIGRAVITY_TOOL_EVENTS: &[&str] = &["PreToolUse", "PostToolUse"];
 const ANTIGRAVITY_LIFECYCLE_EVENTS: &[&str] = &["PreInvocation", "PostInvocation", "Stop"];
@@ -542,6 +547,9 @@ fn antigravity_block(relay: &Relay) -> Value {
     };
     let mut block = Map::new();
     for event in ANTIGRAVITY_TOOL_EVENTS {
+        if *event == "PreToolUse" && !relay.agy_pre_tool {
+            continue;
+        }
         block.insert((*event).into(), json!([{ "matcher": "*", "hooks": [handler(event)] }]));
     }
     for event in ANTIGRAVITY_LIFECYCLE_EVENTS {
@@ -1039,11 +1047,11 @@ mod tests {
     use crate::config_file::tests::scratch;
 
     fn linux() -> Relay {
-        Relay { exe: "/home/me/.local/share/coucou/bin/hoot-hook".into(), windows: false }
+        Relay { exe: "/home/me/.local/share/coucou/bin/hoot-hook".into(), windows: false, agy_pre_tool: true }
     }
 
     fn windows(exe: &str) -> Relay {
-        Relay { exe: exe.into(), windows: true }
+        Relay { exe: exe.into(), windows: true, agy_pre_tool: true }
     }
 
     const WIN: &str = r"C:\Users\me\AppData\Local\Coucou\bin\hoot-hook.exe";
@@ -1192,6 +1200,18 @@ mod tests {
         }
         assert_eq!(removed.unwrap(), serde_json::from_str::<Value>(existing).unwrap());
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn antigravity_gets_no_pre_tool_use_hook_with_notch_approvals_off() {
+        // Its "ask" would make Antigravity prompt for every tool, even in Turbo.
+        let relay = Relay { agy_pre_tool: false, ..linux() };
+        let block = antigravity_block(&relay);
+        assert!(block.get("PreToolUse").is_none(), "{block}");
+        assert_eq!(block["PostToolUse"][0]["hooks"][0]["timeout"], 10);
+        for event in ANTIGRAVITY_LIFECYCLE_EVENTS {
+            assert!(block.get(*event).is_some(), "{event}");
+        }
     }
 
     #[test]
