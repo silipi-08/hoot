@@ -5,6 +5,7 @@ use std::os::windows::io::RawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{AppHandle, Manager, WebviewWindow};
 
@@ -45,9 +46,10 @@ use ::windows::Win32::UI::Shell::{
 use ::windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
-    IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
-    GWL_EXSTYLE, GW_OWNER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW,
+    IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, GWL_EXSTYLE, GW_HWNDPREV, GW_OWNER, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_SHOWWINDOW, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WS_EX_APPWINDOW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use super::LocalTime;
@@ -400,9 +402,12 @@ unsafe extern "system" fn revoke_render_widget(hwnd: HWND, _: LPARAM) -> BOOL {
     true.into()
 }
 
+static ISLAND_ACTIVATING: AtomicBool = AtomicBool::new(false);
+
 /// WS_EX_NOACTIVATE keeps clicks from stealing focus; WS_EX_TOOLWINDOW keeps the
 /// island out of Alt-Tab.
 pub fn make_non_activating(win: &WebviewWindow) {
+    ISLAND_ACTIVATING.store(false, Ordering::Relaxed);
     let Some(hwnd) = hwnd_of(win) else { return };
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -413,6 +418,7 @@ pub fn make_non_activating(win: &WebviewWindow) {
 
 /// Temporarily allow activation so a text field inside the island can be typed in.
 pub fn set_activating(win: &WebviewWindow, activating: bool) {
+    ISLAND_ACTIVATING.store(activating, Ordering::Relaxed);
     let Some(hwnd) = hwnd_of(win) else { return };
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
@@ -442,10 +448,86 @@ pub fn set_click_through(win: &WebviewWindow, ignore: bool) {
         let Some(hwnd) = hwnd_of(&w) else { return };
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let want = overlay_bits(ex);
+            let with_noact = if ISLAND_ACTIVATING.load(Ordering::Relaxed) {
+                ex
+            } else {
+                ex | WS_EX_NOACTIVATE.0 as isize
+            };
+            let want = overlay_bits(with_noact);
             if want != ex {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
             }
+        }
+    });
+}
+
+unsafe fn is_shell_top_band(hwnd: HWND) -> bool {
+    let mut buf = [0u16; 64];
+    let n = GetClassNameW(hwnd, &mut buf).max(0) as usize;
+    let class = String::from_utf16_lossy(&buf[..n]);
+    matches!(
+        class.as_str(),
+        "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW" | "Windows.UI.Core.CoreWindow"
+    )
+}
+
+unsafe fn needs_topmost_restore(hwnd: HWND) -> bool {
+    if !IsWindowVisible(hwnd).as_bool() {
+        return true;
+    }
+    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & WS_EX_TOPMOST.0 as isize) == 0 {
+        return true;
+    }
+    let my_pid = std::process::id();
+    let mut cur = hwnd;
+    for _ in 0..64 {
+        let Ok(prev) = GetWindow(cur, GW_HWNDPREV) else {
+            break;
+        };
+        if prev.0.is_null() {
+            break;
+        }
+        if IsWindowVisible(prev).as_bool() && !is_shell_top_band(prev) {
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(prev, Some(&mut pid));
+            if pid != 0 && pid != my_pid {
+                let prev_ex = GetWindowLongPtrW(prev, GWL_EXSTYLE);
+                if (prev_ex & WS_EX_TOPMOST.0 as isize) == 0 {
+                    return true;
+                }
+            }
+        }
+        cur = prev;
+    }
+    false
+}
+
+/// Re-asserts HWND_TOPMOST directly via Win32 (bypassing tao's cached flag
+/// diff, which treats `set_always_on_top(true)` as a no-op once set).
+/// When `force` is false, only calls `SetWindowPos` if hidden, stripped of
+/// WS_EX_TOPMOST, or below a non-topmost visible window of another process.
+pub fn ensure_topmost(win: &WebviewWindow, force: bool) {
+    let w = win.clone();
+    let _ = win.run_on_main_thread(move || {
+        let Some(hwnd) = hwnd_of(&w) else { return };
+        unsafe {
+            let restore = force || needs_topmost_restore(hwnd);
+            if !restore {
+                return;
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+        if !force {
+            crate::island_look::restack(&w);
         }
     });
 }
@@ -702,8 +784,35 @@ fn open_claude_with(
     focus() || squirrel() || protocol()
 }
 
+/// Brings the Antigravity desktop window forward, or starts it if installed.
+pub fn open_antigravity_desktop() -> bool {
+    if focus_app("Antigravity.exe") {
+        return true;
+    }
+    std::env::var_os("LOCALAPPDATA").is_some_and(|base| {
+        let exe = PathBuf::from(base).join("Programs").join("antigravity").join("Antigravity.exe");
+        exe.is_file() && Command::new(exe).spawn().is_ok()
+    })
+}
+
+/// Opens a `claude://` deep link in Claude Desktop and brings it forward.
+pub fn open_claude_uri(uri: &str) -> bool {
+    if !uri.starts_with("claude://") || uri.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let ok = activate_claude_uri(uri);
+    if ok {
+        let _ = focus_app("claude.exe");
+    }
+    ok
+}
+
 /// The MSIX manifest registers `claude`; let Windows resolve its current install.
 fn activate_claude_protocol() -> bool {
+    activate_claude_uri("claude://")
+}
+
+fn activate_claude_uri(uri: &str) -> bool {
     unsafe {
         let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         // A Tauri thread may already use MTA. Keep that apartment: the Shell can
@@ -711,11 +820,12 @@ fn activate_claude_protocol() -> bool {
         if initialized.is_err() && initialized != RPC_E_CHANGED_MODE {
             return false;
         }
+        let wide = HSTRING::from(uri);
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
             lpVerb: w!("open"),
-            lpFile: w!("claude://"),
+            lpFile: PCWSTR(wide.as_ptr()),
             nShow: SW_SHOWNORMAL.0,
             ..Default::default()
         };

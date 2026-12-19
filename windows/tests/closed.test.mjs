@@ -4,7 +4,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  CLOSED_ISLANDS, CLOSED_MAX_W, CLOSED_MIN_W, CLOSED_PAD, closedContent, closedIsland, closedWidth,
+  CLOSED_H, CLOSED_ISLANDS, CLOSED_LYRICS_H, CLOSED_MAX_W, CLOSED_MIN_W, CLOSED_PAD,
+  activeLyricLine, closedContent, closedHeight, closedIsland, closedWidth,
 } from "../src/core/closed.ts";
 
 const NOW = new Date(2026, 10, 2, 20, 28);
@@ -44,6 +45,28 @@ test("what plays, with its note; the time when nothing plays", () => {
   const shown = closedContent("music", input({ music: { title: "Midnight City", artist: "M83" } }));
   assert.deepEqual(shown, { text: "Midnight City · M83", dot: null, note: true });
   assert.equal(closedContent("music", input({ music: { title: "Intro", artist: "" } })).text, "Intro");
+});
+
+test("lyrics mode falls back to time when silent, track when no line, and shows active line", () => {
+  assert.equal(closedContent("lyrics", input()).text, "20:28");
+  assert.deepEqual(
+    closedContent("lyrics", input({ music: { title: "Midnight City", artist: "M83" } })),
+    { text: "Midnight City · M83", dot: null, note: true },
+  );
+  assert.deepEqual(
+    closedContent("lyrics", input({ music: { title: "Midnight City", artist: "M83" }, lyricLine: "Waiting in a car" })),
+    { text: "Waiting in a car", dot: null, note: true },
+  );
+  const lines = [
+    { time: 5, text: "Line one" },
+    { time: 12, text: "Line two" },
+  ];
+  assert.equal(activeLyricLine(lines, 1), null);
+  assert.equal(activeLyricLine(lines, 4.8), "Line one");
+  assert.equal(activeLyricLine(lines, 12), "Line two");
+  assert.equal(closedHeight("lyrics", true), CLOSED_LYRICS_H);
+  assert.equal(closedHeight("lyrics", false), CLOSED_H);
+  assert.equal(closedHeight("music", true), CLOSED_H);
 });
 
 test("the island is as wide as its line, within bounds", () => {

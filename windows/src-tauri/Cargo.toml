@@ -82,9 +82,12 @@ windows = { version = "0.61", features = [
   "Win32_System_Variant",
   "Win32_Security",
   "Win32_Security_Authorization",
+  "Win32_Security_Credentials",
   "Win32_System_Com",
   # Background CLI quota polling via Windows ConPTY (agy_plan.rs, claude_plan.rs).
   "Win32_System_Console",
+  "Win32_System_JobObjects",
+  "Win32_System_StationsAndDesktops",
   # "Open terminal": the relay's process tree leads to the session's window.
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_Ole",

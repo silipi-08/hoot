@@ -29,6 +29,7 @@ mod island;
 mod launch;
 mod local_chat;
 mod log;
+mod lyrics;
 mod mail;
 mod net;
 mod notes;
@@ -46,6 +47,7 @@ mod shortcuts;
 mod sounds;
 mod speech;
 mod spotify;
+mod spotifast_theme;
 mod tray;
 mod update;
 mod voice;
@@ -195,9 +197,6 @@ fn set_collapsed(app: AppHandle, shared: State<Shared>, collapsed: bool, width: 
     island::apply_geometry(&app, &pref, collapsed.then_some(size));
     // The closed island must always take the mouse, and a resize invalidates the flag.
     island::refresh_click_through(&app, &shared.gate);
-    if let Some(win) = island::window(&app) {
-        webview_memory::set_low(&win, collapsed);
-    }
     shared.gate.set_active(!collapsed);
     platform::set_pointer_watch(!collapsed);
 }
@@ -218,7 +217,11 @@ fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width:
 /// Local change: the Windows accent colour, "#RRGGBB" (island_look.rs).
 #[tauri::command]
 fn system_accent() -> Option<String> {
-    island_look::accent_hex()
+    let hex = island_look::accent_hex();
+    if let Some(ref h) = hex {
+        spotifast_theme::sync_accent(h);
+    }
+    hex
 }
 
 /// Local change: acrylic behind the island, tinted with `tint` (island_look.rs).
@@ -391,6 +394,104 @@ fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
 #[tauri::command]
 fn open_claude_desktop() -> bool {
     platform::open_claude_desktop()
+}
+
+fn is_uuid(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
+fn claude_session_uri(bridge_session_id: Option<&str>, session_id: Option<&str>) -> Option<String> {
+    if let Some(b) = bridge_session_id.map(str::trim).filter(|b| {
+        (b.starts_with("cse_") || b.starts_with("session_"))
+            && b.len() <= 128
+            && b.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    }) {
+        return Some(format!("claude://code/{b}"));
+    }
+    session_id
+        .map(str::trim)
+        .filter(|id| is_uuid(id))
+        .map(|id| format!("claude://resume?session={id}"))
+}
+
+fn focus_live_session(session_id: Option<&str>, path: Option<&str>) -> bool {
+    let in_herdr = session_id.is_some_and(herdr::focus);
+    let Some(owners) = session_id.and_then(session_window::lookup) else {
+        return in_herdr;
+    };
+    let folder = path.map(session_window::folder_name).unwrap_or_default().to_string();
+    #[cfg(windows)]
+    {
+        platform::focus_session_window(&owners, &folder) || in_herdr
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if platform::focus_session_window(&owners, &folder) {
+            return true;
+        }
+        in_herdr
+    }
+}
+
+/// Opens a Cockpit row directly inside its conversation whenever the host app supports it.
+#[tauri::command]
+fn open_cockpit_session(
+    source_kind: String,
+    session_id: Option<String>,
+    bridge_session_id: Option<String>,
+    cwd: Option<String>,
+) -> bool {
+    match source_kind.as_str() {
+        "claude-desktop" => {
+            if claude_session_uri(bridge_session_id.as_deref(), session_id.as_deref())
+                .is_some_and(|uri| platform::open_claude_uri(&uri))
+            {
+                return true;
+            }
+            platform::open_claude_desktop()
+        }
+        "claude" => {
+            if focus_live_session(session_id.as_deref(), cwd.as_deref()) {
+                return true;
+            }
+            if session_id
+                .as_deref()
+                .is_some_and(|id| launch::resume_claude_in_terminal(id, cwd.as_deref()))
+            {
+                return true;
+            }
+            if claude_session_uri(bridge_session_id.as_deref(), session_id.as_deref())
+                .is_some_and(|uri| platform::open_claude_uri(&uri))
+            {
+                return true;
+            }
+            open_in_vscode(cwd)
+        }
+        "antigravity-cli" => {
+            if focus_live_session(session_id.as_deref(), cwd.as_deref()) {
+                return true;
+            }
+            if session_id
+                .as_deref()
+                .is_some_and(|id| launch::resume_agy_in_terminal(id, cwd.as_deref()))
+            {
+                return true;
+            }
+            platform::open_antigravity_desktop()
+        }
+        "antigravity" => platform::open_antigravity_desktop(),
+        _ => open_session(session_id, cwd),
+    }
+}
+
+#[tauri::command]
+fn open_antigravity_desktop() -> bool {
+    platform::open_antigravity_desktop()
 }
 
 /// The file behind a live diff, if it may be handed to the editor: an existing
@@ -567,10 +668,10 @@ async fn claude_plan_usage() -> Option<serde_json::Value> {
     claude_plan::read().await
 }
 
-/// Live Antigravity plan usage via a brief background `agy` statusLine capture (agy_plan.rs).
+/// Live Antigravity plan usage via Google Cloud Code HTTPS endpoint (agy_plan.rs).
 #[tauri::command]
 async fn agy_plan_usage() -> Option<serde_json::Value> {
-    tauri::async_runtime::spawn_blocking(agy_plan::read).await.ok().flatten()
+    agy_plan::read().await
 }
 
 /// Codex plan usage, asked of the Codex CLI (`codex app-server`) when its pill
@@ -685,6 +786,104 @@ fn chat_open_session(chat: State<Chat>, id: String, fork: bool) -> Result<Vec<se
     let turns = chat_sessions::messages(&id)?;
     chat.open_claude_session(&format!("subscription:{}", chat::ANTHROPIC), id, turns.clone(), fork);
     Ok(turns)
+}
+
+/// All Claude Code sessions across every project modified within `hours` (default 48 h).
+#[tauri::command]
+async fn recent_sessions(hours: Option<u64>) -> Vec<chat_sessions::RecentSession> {
+    let h = hours.unwrap_or(48).clamp(1, 168);
+    tauri::async_runtime::spawn_blocking(move || chat_sessions::list_recent_all(h))
+        .await
+        .unwrap_or_default()
+}
+
+/// Sends a quick reply directly to a saved Claude Code or Antigravity CLI session via `--resume`.
+#[tauri::command]
+async fn cockpit_reply(
+    shared: State<'_, Shared>,
+    session_id: String,
+    cwd: Option<String>,
+    message: String,
+    fork: bool,
+    source: Option<String>,
+) -> Result<String, String> {
+    let valid_id = !session_id.is_empty()
+        && session_id.len() <= 128
+        && session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !valid_id {
+        return Err("Invalid session id.".into());
+    }
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err("Message is empty.".into());
+    }
+    if source.as_deref() == Some("antigravity-cli") {
+        use tokio::io::AsyncWriteExt;
+        let exe = platform::cli_candidates("agy")
+            .into_iter()
+            .next()
+            .ok_or_else(|| "Antigravity CLI (agy) is not installed.".to_string())?;
+        let dir = cwd
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_dir())
+            .or_else(claude_code::chat_dir)
+            .unwrap_or_else(platform::home_dir);
+        let mut cmd = tokio::process::Command::new(&exe);
+        cmd.args(["-p", "--resume", &session_id, "--output-format", "text"])
+            .current_dir(&dir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        platform::no_console(cmd.as_std_mut());
+        let mut child = cmd.spawn().map_err(|e| format!("Could not start agy: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(trimmed.as_bytes()).await.map_err(|e| e.to_string())?;
+        }
+        let output = tokio::time::timeout(std::time::Duration::from_secs(180), child.wait_with_output())
+            .await
+            .map_err(|_| "Antigravity CLI took too long to answer.".to_string())?
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !output.status.success() || text.is_empty() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            let detail = err.lines().last().unwrap_or(err.trim()).trim();
+            return Err(if detail.is_empty() {
+                "Antigravity CLI gave no answer.".into()
+            } else {
+                detail.to_string()
+            });
+        }
+        return Ok(text);
+    }
+    let dir = cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_dir())
+        .or_else(claude_code::chat_dir)
+        .ok_or_else(|| "Session folder is not available.".to_string())?;
+    let model = {
+        let s = shared.settings.lock().unwrap();
+        chat::model_for(&s, chat::ANTHROPIC)
+    };
+    let req = claude_code::Request {
+        model: &model,
+        system: "",
+        prompt: trimmed,
+        tools: &[],
+        read_dir: None,
+        timeout: std::time::Duration::from_secs(180),
+        home: Some(&dir),
+        resume: Some(&session_id),
+        fork,
+    };
+    let (reply, _) = claude_code::ask_session(&req).await?;
+    Ok(reply)
 }
 
 /// Copies a dropped file into the inbox and reports its name back.
@@ -980,7 +1179,15 @@ pub fn run() {
             match shortcuts::from_args(&argv) {
                 Some(action) => shortcuts::dispatch(app, action),
                 // Opening Coucou again (its shortcut, the Start menu) shows its window.
-                None => show_hub(app, None),
+                None => {
+                    if let Some(w) = island::window(app) {
+                        if !island_look::is_suspended() {
+                            platform::ensure_topmost(&w, true);
+                            island_look::restack(&w);
+                        }
+                    }
+                    show_hub(app, None);
+                }
             }
         }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![AUTOSTART_ARG])));
@@ -1036,6 +1243,8 @@ pub fn run() {
             launch::pick_folder,
             launch::drop_into_session,
             open_claude_desktop,
+            open_antigravity_desktop,
+            open_cockpit_session,
             open_file_in_vscode,
             quit_app,
             hooks_status,
@@ -1067,6 +1276,8 @@ pub fn run() {
             chat_reset,
             chat_sessions,
             chat_open_session,
+            recent_sessions,
+            cockpit_reply,
             ingest_file,
             secret_present,
             claude_ready,
@@ -1139,6 +1350,7 @@ pub fn run() {
             spotify::spotify_control,
             spotify::spotify_open,
             spotify::spotify_installed,
+            lyrics::spotify_lyrics,
             whatsapp::whatsapp_island,
             whatsapp::whatsapp_open,
             whatsapp::whatsapp_close,
@@ -1239,6 +1451,9 @@ pub fn run() {
             integrations::start(handle.clone());
             mail::start(handle.clone());
             spotify::sync(&handle, &loaded.active_integrations);
+            if let Some(hex) = island_look::accent_hex() {
+                spotifast_theme::sync_accent(&hex);
+            }
             // WhatsApp (experimental): nothing runs unless it is turned on and its pill is active.
             whatsapp::start(&handle, &loaded.active_integrations);
             shortcuts::apply(&handle, &loaded.shortcuts);
@@ -1266,7 +1481,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{diff_file, is_forge_instance_url};
+    use super::{claude_session_uri, diff_file, is_forge_instance_url};
 
     #[test]
     fn forge_links_stay_on_the_configured_instance() {
@@ -1301,5 +1516,19 @@ mod tests {
         assert!(diff_file("").is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn claude_session_uri_prefers_bridge_id_and_validates_uuid() {
+        assert_eq!(
+            claude_session_uri(Some("cse_01HRzNRUfCupgX2vrRxgT3Vd"), Some("00ad07e8-6874-4d32-bb6e-f1c2d24c76e1"))
+                .as_deref(),
+            Some("claude://code/cse_01HRzNRUfCupgX2vrRxgT3Vd")
+        );
+        assert_eq!(
+            claude_session_uri(None, Some("00ad07e8-6874-4d32-bb6e-f1c2d24c76e1")).as_deref(),
+            Some("claude://resume?session=00ad07e8-6874-4d32-bb6e-f1c2d24c76e1")
+        );
+        assert_eq!(claude_session_uri(Some("bad id"), Some("not-a-uuid")), None);
     }
 }

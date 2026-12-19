@@ -296,10 +296,53 @@ body {
   transition: opacity 0.3s ease-out 0.12s;
 }
 
-#island-closed .text {
+#island-closed.lyrics {
+  font-size: 12.5px;
+}
+
+#island-closed .closed-slot {
+  position: relative;
+  display: inline-grid;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+
+#island-closed.lyrics .closed-slot {
+  height: 22px;
+  line-height: 22px;
+}
+
+#island-closed .closed-slot > .text,
+#island-closed .closed-slot > .text-prev {
+  grid-area: 1 / 1;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   min-width: 0;
+}
+
+#island-closed .closed-slot > .text-prev {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#island-closed.lyric-anim .closed-slot > .text {
+  animation: lyric-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+#island-closed.lyric-anim .closed-slot > .text-prev {
+  animation: lyric-out 200ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@keyframes lyric-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes lyric-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-10px); }
 }
 
 #island-closed .dot {
@@ -1370,6 +1413,14 @@ input[type="range"]::-webkit-slider-thumb {
 .chat-body.history-open .chat-log,
 .chat-body.history-open .chip-row {
   display: none;
+}
+
+/* Local change: History rows keep one height, so the island can grow to show
+   exactly the number of rows set in Settings (HISTORY_ROW_H in core/layout.ts). */
+.picker.history .picker-model {
+  flex: 0 0 34px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .picker-chips {
@@ -3870,4 +3921,1135 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 ::-webkit-scrollbar-thumb:hover {
   background-color: rgba(255, 255, 255, 0.3);
+}
+
+/* ── Cockpit list layout (views/cockpit.ts) ─────────────────────────────── */
+
+.cockpit-view {
+  height: 100%;
+}
+
+.cockpit {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 4px 0;
+}
+
+.cockpit-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.cockpit-status-pill {
+  position: relative;
+  height: 38px;
+  min-width: 126px;
+  padding: 0 14px 0 38px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--card);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 13px var(--font);
+  cursor: default;
+  flex: 0 0 auto;
+  transition: transform 0.1s ease, background 0.15s ease;
+}
+
+.cockpit-status-pill:hover {
+  background: var(--tab-on);
+}
+
+.cockpit-status-pill:active {
+  transform: translateY(1px);
+}
+
+.cockpit-status-pill[data-tone="working"] {
+  background: rgba(245, 165, 36, 0.2);
+  border-color: rgba(245, 165, 36, 0.45);
+}
+
+.cockpit-status-pill[data-tone="waiting"] {
+  background: rgba(244, 114, 182, 0.22);
+  border-color: rgba(244, 114, 182, 0.45);
+}
+
+.cockpit-status-pill[data-tone="done"] {
+  background: rgba(34, 197, 94, 0.18);
+  border-color: rgba(34, 197, 94, 0.42);
+}
+
+.cockpit-status-pill[data-tone="error"] {
+  background: rgba(244, 80, 94, 0.22);
+  border-color: rgba(244, 80, 94, 0.45);
+}
+
+.cockpit-owl-slot {
+  width: 0;
+  flex: 0 0 auto;
+}
+
+.cockpit-reply-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px 0 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--card);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cockpit-target-chip {
+  max-width: 175px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 600 11px var(--font);
+  cursor: default;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.cockpit-chip-arrow {
+  opacity: 0.7;
+  flex: 0 0 auto;
+}
+
+.cockpit-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cockpit-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 400 12.5px var(--font);
+  outline: none;
+  cursor: text;
+}
+
+.cockpit-input::placeholder {
+  color: var(--dim-3);
+}
+
+.cockpit-send-btn {
+  width: 44px;
+  height: 36px;
+  flex: 0 0 44px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--card);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  cursor: default;
+  transition: transform 0.08s ease, background 0.15s ease;
+}
+
+.cockpit-send-btn:hover:not(:disabled) {
+  background: var(--tab-on);
+}
+
+.cockpit-send-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.cockpit-send-btn:disabled {
+  opacity: 0.45;
+}
+
+.cockpit-divider {
+  border-top: 1px dashed rgba(255, 255, 255, 0.12);
+  flex: 0 0 auto;
+}
+
+.cockpit-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+}
+
+.cockpit-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  font: 600 12px var(--font);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.cockpit-filter:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+}
+
+.cockpit-filter.on {
+  background: var(--tab-on);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: var(--ink);
+}
+
+.cockpit-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 2px 4px;
+}
+
+.cockpit-empty {
+  margin: auto;
+  font: 500 12.5px var(--font);
+  color: var(--dim-2);
+}
+
+.cockpit-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.03);
+  cursor: default;
+  flex: 0 0 auto;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.cockpit-row:hover {
+  background: rgba(255, 255, 255, 0.065);
+}
+
+.cockpit-row.selected {
+  background: rgba(245, 165, 36, 0.14);
+  border-color: rgba(245, 165, 36, 0.45);
+}
+
+.cockpit-badge {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 700 13px var(--font);
+  color: #fff;
+}
+
+.cockpit-badge.waiting {
+  background: #ef476f;
+}
+
+.cockpit-badge.working {
+  background: rgba(59, 130, 246, 0.2);
+  border: 1.5px solid #3b82f6;
+}
+
+.cockpit-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #3b82f6;
+}
+
+.cockpit-badge.done {
+  background: #22c55e;
+}
+
+.cockpit-badge.error {
+  background: #f4505e;
+}
+
+.cockpit-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cockpit-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cockpit-title-text {
+  font: 700 13px var(--font);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.cockpit-agent-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.cockpit-row-sub {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  font: 400 11.5px var(--font);
+  color: var(--dim);
+}
+
+.cockpit-age {
+  flex: 0 0 auto;
+  color: var(--dim-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.cockpit-sub-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cockpit-row-sub.alert .cockpit-sub-text {
+  color: #ff8d97;
+  font-weight: 500;
+}
+
+.cockpit-jump-btn {
+  width: 30px;
+  height: 28px;
+  flex: 0 0 30px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+  display: grid;
+  place-items: center;
+  cursor: default;
+}
+
+.cockpit-jump-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.cockpit-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 2px 0;
+  font: 400 11px var(--font);
+  color: var(--dim-2);
+}
+
+.cockpit-close-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: 600 11.5px var(--font);
+  cursor: default;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.cockpit-close-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* ── Cartoon theme (#island[data-theme="cartoon"]) ───────────────────────── */
+
+#island[data-theme="cartoon"] {
+  --ink: #1e1b2e;
+  --ink-2: #2b2740;
+  --dim: #5d576b;
+  --dim-2: #6d677d;
+  --dim-3: #6e687e;
+  --dim-4: #4f495e;
+  --dim-5: #3f3a4f;
+  --card: #ffffff;
+  --card-flat: #fff9e6;
+  --tab-on: #ffe066;
+  --hairline: #1e1b2e;
+  --red: #e11d48;
+  --red-text: #b4234e;
+  color: var(--ink);
+}
+
+#island[data-theme="cartoon"]:not([data-retracted]) {
+  border: 2px solid #1e1b2e;
+  border-top: 0;
+  box-shadow: 0 4px 0 #1e1b2e;
+}
+
+#island[data-theme="cartoon"] #countdown {
+  background: #1e1b2e;
+  opacity: 0.45;
+}
+
+#island[data-theme="cartoon"] #island-clock,
+#island[data-theme="cartoon"] #island-closed {
+  color: #1e1b2e;
+  font-weight: 700;
+}
+
+#island[data-theme="cartoon"] .compact-plan,
+#island[data-theme="cartoon"] .header-actions .plan-pill {
+  background: #fff9e6;
+  border: 1.5px solid #1e1b2e;
+  color: #1e1b2e;
+  box-shadow: 0 2px 0 #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .compact-plan:hover,
+#island[data-theme="cartoon"] .header-actions .plan-pill:hover,
+#island[data-theme="cartoon"] .header-actions .plan-pill.active {
+  background: #ffe066;
+  border-color: #1e1b2e;
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .tab {
+  color: #4f495e;
+}
+
+#island[data-theme="cartoon"] .tab:hover {
+  background: rgba(30, 27, 46, 0.08);
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .tab.on {
+  background: #ffe066;
+  color: #1e1b2e;
+  border: 1.5px solid #1e1b2e;
+  box-shadow: 0 2px 0 #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .header-actions button {
+  color: #4f495e;
+}
+
+#island[data-theme="cartoon"] .header-actions button.on,
+#island[data-theme="cartoon"] .header-actions button:hover {
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .card {
+  background: #ffffff;
+  border: 2px solid #1e1b2e;
+  box-shadow: 0 3px 0 #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .card.wash::after {
+  opacity: 0.24;
+}
+
+#island[data-theme="cartoon"] .pill {
+  background: #fff9e6;
+  border: 1.5px solid #1e1b2e;
+  box-shadow: 0 2px 0 #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .pill .lbl {
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .pill-badge {
+  background: #fffdf2;
+  border: 1.5px solid #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .btn {
+  border: 2px solid #1e1b2e;
+  box-shadow: 0 2px 0 #1e1b2e;
+  font-weight: 700;
+}
+
+#island[data-theme="cartoon"] .btn.primary {
+  background: #ffe066;
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .btn.secondary {
+  background: #ffffff;
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .btn.secondary:hover {
+  background: #fff5c2;
+}
+
+#island[data-theme="cartoon"] .icon-btn {
+  background: #ffffff;
+  border: 1.5px solid #1e1b2e;
+  color: #1e1b2e;
+  box-shadow: 0 1.5px 0 #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .code,
+#island[data-theme="cartoon"] .bubble {
+  background: #fff9e6;
+  border: 1.5px solid #1e1b2e;
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .reply,
+#island[data-theme="cartoon"] .md-p,
+#island[data-theme="cartoon"] .md-h,
+#island[data-theme="cartoon"] .reply strong {
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .md-code {
+  background: #fff5c2;
+  color: #1e1b2e;
+  border: 1px solid rgba(30, 27, 46, 0.2);
+}
+
+#island[data-theme="cartoon"] .md-pre {
+  background: #fff9e6;
+  border: 1.5px solid #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .md-pre pre {
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .chat-bar,
+#island[data-theme="cartoon"] .picker {
+  background: #ffffff;
+  border: 2px solid #1e1b2e;
+  box-shadow: 0 2px 0 #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .send-btn {
+  background: #ffe066;
+  color: #1e1b2e;
+  border: 1.5px solid #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .model-btn,
+#island[data-theme="cartoon"] .mail-toggle,
+#island[data-theme="cartoon"] .launch-project,
+#island[data-theme="cartoon"] .picker-chip {
+  background: #ffffff;
+  border: 1.5px solid #1e1b2e;
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .model-name,
+#island[data-theme="cartoon"] .picker-model,
+#island[data-theme="cartoon"] .settings-row,
+#island[data-theme="cartoon"] .plan-pct,
+#island[data-theme="cartoon"] .plan-credits,
+#island[data-theme="cartoon"] .gh-title,
+#island[data-theme="cartoon"] .wa-row.unread .wa-row-name,
+#island[data-theme="cartoon"] .wa-text,
+#island[data-theme="cartoon"] .wa-bubble.mine .wa-text,
+#island[data-theme="cartoon"] .mail-from,
+#island[data-theme="cartoon"] .mail-detail-subject,
+#island[data-theme="cartoon"] .mail-chip.on,
+#island[data-theme="cartoon"] .mail-row.unread .mail-name,
+#island[data-theme="cartoon"] .mail-plan .plan-title,
+#island[data-theme="cartoon"] .mail-plan .plan-line,
+#island[data-theme="cartoon"] .mail-plan .plan-to {
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .shimmer {
+  background: linear-gradient(90deg, #5d576b 0%, #1e1b2e 45%, #5d576b 75%);
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+#island[data-theme="cartoon"] .diff-line.added {
+  background: rgba(34, 197, 94, 0.16);
+  color: #14532d;
+}
+
+#island[data-theme="cartoon"] .diff-line.removed {
+  background: rgba(225, 29, 72, 0.14);
+  color: #881337;
+}
+
+#island[data-theme="cartoon"] .picker-model:hover,
+#island[data-theme="cartoon"] .picker-model.on {
+  background: #fff5c2;
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .plan-bar {
+  background: rgba(30, 27, 46, 0.12);
+}
+
+#island[data-theme="cartoon"] .switch {
+  background: #e5e0d0;
+  border: 1.5px solid #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .switch.on {
+  background: #4ade80;
+}
+
+#island[data-theme="cartoon"] .switch::after {
+  background: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .seg button.on {
+  background: #ffe066;
+  color: #1e1b2e;
+  border: 1.5px solid #1e1b2e;
+}
+
+/* Cartoon cockpit controls & rows */
+
+#island[data-theme="cartoon"] .cockpit-status-pill {
+  border: 2px solid #1e1b2e;
+  box-shadow: 0 3px 0 #1e1b2e;
+  background: #ffe066;
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-status-pill[data-tone="waiting"] {
+  background: #f8b8c8;
+}
+
+#island[data-theme="cartoon"] .cockpit-status-pill[data-tone="done"] {
+  background: #bbf7d0;
+}
+
+#island[data-theme="cartoon"] .cockpit-status-pill[data-tone="error"] {
+  background: #fecdd3;
+}
+
+#island[data-theme="cartoon"] .cockpit-reply-wrap {
+  background: #ffffff;
+  border: 2px solid #1e1b2e;
+  box-shadow: 0 2px 0 #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-target-chip {
+  background: #f8b8c8;
+  border: 1.5px solid #1e1b2e;
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-send-btn {
+  background: #f3f1ea;
+  border: 2px solid #1e1b2e;
+  box-shadow: 0 2px 0 #1e1b2e;
+  color: #6d677d;
+}
+
+#island[data-theme="cartoon"] .cockpit-send-btn:hover:not(:disabled) {
+  background: #ffe066;
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-divider {
+  border-top: 1.5px dashed rgba(30, 27, 46, 0.18);
+}
+
+#island[data-theme="cartoon"] .cockpit-filter {
+  color: #5d576b;
+}
+
+#island[data-theme="cartoon"] .cockpit-filter:hover {
+  background: rgba(30, 27, 46, 0.06);
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-filter.on {
+  background: #f8b8c8;
+  border: 2px solid #1e1b2e;
+  box-shadow: 0 2px 0 #1e1b2e;
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-row {
+  background: transparent;
+  border: 2px solid transparent;
+  box-shadow: none;
+}
+
+#island[data-theme="cartoon"] .cockpit-row:hover {
+  background: #ffffff;
+  border: 2px solid #1e1b2e;
+  box-shadow: 0 3px 0 #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-row.selected {
+  background: #fff5c2;
+  border: 2px solid #1e1b2e;
+  box-shadow: 0 3px 0 #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-badge {
+  border: 1.5px solid #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-agent-dot {
+  border: 1.5px solid #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-row-sub.alert .cockpit-sub-text {
+  color: #b4234e;
+}
+
+#island[data-theme="cartoon"] .cockpit-jump-btn {
+  background: #ffffff;
+  border: 1.5px solid #1e1b2e;
+  box-shadow: 0 1.5px 0 #1e1b2e;
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-jump-btn:hover {
+  background: #ffe066;
+}
+
+#island[data-theme="cartoon"] .cockpit-close-btn {
+  color: #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .cockpit-close-btn:hover {
+  background: rgba(30, 27, 46, 0.08);
+}
+
+#island[data-theme="cartoon"] .int-actions .link-btn {
+  color: #1e1b2e !important;
+  opacity: 0.72;
+}
+
+#island[data-theme="cartoon"] .int-actions .link-btn:hover {
+  opacity: 1;
+}
+
+#island[data-theme="cartoon"] .settings-row .link-btn {
+  color: #4f495e !important;
+}
+
+#island[data-theme="cartoon"] .settings-row .link-btn:hover {
+  color: #1e1b2e !important;
+}
+
+#island[data-theme="cartoon"] ::-webkit-scrollbar-thumb {
+  background: rgba(30, 27, 46, 0.25);
+}
+
+#island[data-theme="cartoon"] #bot-glow {
+  opacity: 0 !important;
+}
+
+#island[data-theme="cartoon"] .wardrobe-item {
+  background: #fff9e6;
+  border: 1.5px solid #1e1b2e;
+}
+
+#island[data-theme="cartoon"] .wardrobe-item:hover {
+  background: #fff5c2;
+}
+
+#island[data-theme="cartoon"] .wardrobe-item.on {
+  background: #ffe066;
+  border-color: #1e1b2e;
+  box-shadow: 0 2px 0 #1e1b2e;
+}
+
+/* ── Cartoon night mode (#island[data-theme="cartoon"][data-cartoon-tone="dark"]) ── */
+/* Used automatically when the Windows accent color is bright: anthracite/granite cards + white ink. */
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] {
+  --ink: #f8fafc;
+  --ink-2: #e2e6f0;
+  --dim: #a6adbf;
+  --dim-2: #9aa2b5;
+  --dim-3: #8c95a8;
+  --dim-4: #c3c9d8;
+  --dim-5: #d5dae6;
+  --card: #2e313b;
+  --card-flat: #363a46;
+  --tab-on: #ffe066;
+  --hairline: #0e0f14;
+  --red: #fb7185;
+  --red-text: #fda4af;
+  color: var(--ink);
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"]:not([data-retracted]) {
+  border: 2px solid #0e0f14;
+  border-top: 0;
+  box-shadow: 0 4px 0 #0e0f14, inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] #countdown {
+  background: #f8fafc;
+  opacity: 0.4;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] #island-clock,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] #island-closed {
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .compact-plan,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .header-actions .plan-pill {
+  background: #363a46;
+  border: 1.5px solid #0e0f14;
+  color: #f8fafc;
+  box-shadow: 0 2px 0 #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .compact-plan:hover,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .header-actions .plan-pill:hover,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .header-actions .plan-pill.active {
+  background: #ffe066;
+  border-color: #0e0f14;
+  color: #1a1826;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .tab {
+  color: #a6adbf;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .tab:hover {
+  background: rgba(248, 250, 252, 0.08);
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .tab.on {
+  background: #ffe066;
+  color: #1a1826;
+  border: 1.5px solid #0e0f14;
+  box-shadow: 0 2px 0 #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .header-actions button {
+  color: #a6adbf;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .header-actions button.on,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .header-actions button:hover {
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .card {
+  background: #2e313b;
+  border: 2px solid #0e0f14;
+  box-shadow: 0 3px 0 #0e0f14;
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .pill {
+  background: #363a46;
+  border: 1.5px solid #0e0f14;
+  box-shadow: 0 2px 0 #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .pill .lbl {
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .pill-badge {
+  background: #23252d;
+  border: 1.5px solid #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .btn {
+  border: 2px solid #0e0f14;
+  box-shadow: 0 2px 0 #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .btn.primary {
+  background: #ffe066;
+  color: #1a1826;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .btn.secondary {
+  background: #363a46;
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .btn.secondary:hover {
+  background: #424756;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .icon-btn {
+  background: #363a46;
+  border: 1.5px solid #0e0f14;
+  color: #f8fafc;
+  box-shadow: 0 1.5px 0 #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .code,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .bubble,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .md-pre {
+  background: #363a46;
+  border: 1.5px solid #0e0f14;
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .md-code {
+  background: #363a46;
+  color: #ffe066;
+  border: 1px solid rgba(248, 250, 252, 0.16);
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .reply,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .md-p,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .md-h,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .md-pre pre,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .reply strong,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .model-name,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .picker-model,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .settings-row,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .plan-pct,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .plan-credits,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .gh-title,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .wa-row.unread .wa-row-name,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .wa-text,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .wa-bubble.mine .wa-text,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .mail-from,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .mail-detail-subject,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .mail-chip.on,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .mail-row.unread .mail-name,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .mail-plan .plan-title,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .mail-plan .plan-line,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .mail-plan .plan-to {
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .chat-bar,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .picker {
+  background: #2e313b;
+  border: 2px solid #0e0f14;
+  box-shadow: 0 2px 0 #0e0f14;
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .send-btn {
+  background: #ffe066;
+  color: #1a1826;
+  border: 1.5px solid #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .model-btn,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .mail-toggle,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .launch-project,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .picker-chip {
+  background: #363a46;
+  border: 1.5px solid #0e0f14;
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .shimmer {
+  background: linear-gradient(90deg, #9aa2b5 0%, #f8fafc 45%, #9aa2b5 75%);
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .diff-line.added {
+  background: rgba(74, 222, 128, 0.16);
+  color: #86efac;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .diff-line.removed {
+  background: rgba(251, 113, 133, 0.18);
+  color: #fda4af;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .picker-model:hover,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .picker-model.on {
+  background: #424756;
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .plan-bar {
+  background: rgba(248, 250, 252, 0.14);
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .switch {
+  background: #424756;
+  border: 1.5px solid #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .switch.on {
+  background: #4ade80;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .switch::after {
+  background: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .seg button {
+  color: #c3c9d8;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .seg button.on {
+  background: #ffe066;
+  color: #1a1826;
+  border: 1.5px solid #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .wardrobe-item {
+  background: #363a46;
+  border: 1.5px solid #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .wardrobe-item:hover {
+  background: #424756;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .wardrobe-item.on {
+  background: #ffe066;
+  border-color: #0e0f14;
+  box-shadow: 0 2px 0 #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .int-actions .link-btn {
+  color: #f8fafc !important;
+  opacity: 0.85;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .int-actions .link-btn:hover {
+  opacity: 1;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .settings-row .link-btn {
+  color: #c3c9d8 !important;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .settings-row .link-btn:hover {
+  color: #f8fafc !important;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-status-pill,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-target-chip,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-filter.on {
+  border-color: #0e0f14;
+  box-shadow: 0 2px 0 #0e0f14;
+  color: #1a1826;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-status-pill {
+  box-shadow: 0 3px 0 #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-status-pill[data-tone="done"] {
+  background: #86efac;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-status-pill[data-tone="error"] {
+  background: #fda4af;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-reply-wrap {
+  background: #2e313b;
+  border: 2px solid #0e0f14;
+  box-shadow: 0 2px 0 #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-send-btn {
+  background: #363a46;
+  border: 2px solid #0e0f14;
+  box-shadow: 0 2px 0 #0e0f14;
+  color: #c3c9d8;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-send-btn:hover:not(:disabled) {
+  background: #ffe066;
+  color: #1a1826;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-divider {
+  border-top-color: rgba(248, 250, 252, 0.14);
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-filter {
+  color: #a6adbf;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-filter:hover {
+  background: rgba(248, 250, 252, 0.08);
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-row:hover {
+  background: #2e313b;
+  border: 2px solid #0e0f14;
+  box-shadow: 0 3px 0 #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-row.selected {
+  background: #3d3a30;
+  border: 2px solid #ffe066;
+  box-shadow: 0 3px 0 #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-badge,
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-agent-dot {
+  border-color: #0e0f14;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-row-sub.alert .cockpit-sub-text {
+  color: #fda4af;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-jump-btn {
+  background: #363a46;
+  border: 1.5px solid #0e0f14;
+  box-shadow: 0 1.5px 0 #0e0f14;
+  color: #f8fafc;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-jump-btn:hover {
+  background: #ffe066;
+  color: #1a1826;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-close-btn {
+  color: #e2e6f0;
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] .cockpit-close-btn:hover {
+  background: rgba(248, 250, 252, 0.08);
+}
+
+#island[data-theme="cartoon"][data-cartoon-tone="dark"] ::-webkit-scrollbar-thumb {
+  background: rgba(248, 250, 252, 0.3);
 }

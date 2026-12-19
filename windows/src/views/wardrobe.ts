@@ -36,6 +36,7 @@ export function buildWardrobe(actions: ViewActions): ViewHost {
   let drawnSeason: Outfit | null = null;
   let drawnLanguage = language();
   let drawnDpr = 0;
+  let drawnCartoon = false;
   const items = new Map<OutfitSelection, { button: HTMLButtonElement; canvas: HTMLCanvasElement }>();
 
   // Local change: the wardrobe dresses the focused pill's Mochi, named in the title.
@@ -77,12 +78,14 @@ export function buildWardrobe(actions: ViewActions): ViewHost {
   const drawIcons = () => {
     const season = seasonalOutfit(new Date());
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    if (season === drawnSeason && drawnLanguage === language() && drawnDpr === dpr) return;
+    const cartoon = State.settings.islandTheme === "cartoon";
+    if (season === drawnSeason && drawnLanguage === language() && drawnDpr === dpr && drawnCartoon === cartoon) return;
     // On a monitor of another scale every icon is drawn again, sharp and whole.
-    const first = drawnSeason == null || drawnDpr !== dpr;
+    const first = drawnSeason == null || drawnDpr !== dpr || drawnCartoon !== cartoon;
     drawnSeason = season;
     drawnLanguage = language();
     drawnDpr = dpr;
+    drawnCartoon = cartoon;
     for (const [sel, { canvas }] of items) {
       if (!first && sel !== "auto") continue;
       canvas.width = Math.round(ICON * dpr);
@@ -90,7 +93,7 @@ export function buildWardrobe(actions: ViewActions): ViewHost {
       const ctx = canvas.getContext("2d");
       if (!ctx) continue;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawWardrobeIcon(ctx, ICON, sel, season, WARDROBE_STRINGS.autoBadge);
+      drawWardrobeIcon(ctx, ICON, sel, season, WARDROBE_STRINGS.autoBadge, cartoon);
     }
   };
 

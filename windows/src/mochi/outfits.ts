@@ -40,10 +40,23 @@ export interface Head {
   pitch: number;
   physDx: number;
   physDy: number;
+  cartoon: boolean;
 }
 
-export function makeHead(R: number, yaw = 0, pitch = 0, physDx = 0, physDy = 0): Head {
-  return { R, rx: R * 1.14, ry: R * 0.88, yaw, pitch, physDx, physDy };
+export function makeHead(R: number, yaw = 0, pitch = 0, physDx = 0, physDy = 0, cartoon = false): Head {
+  return { R, rx: R * 1.14, ry: R * 0.88, yaw, pitch, physDx, physDy, cartoon };
+}
+
+const COMIC_INK = "#1E1B2E";
+const comicW = (H: Head, scale = 1) => Math.max(1.05, H.R * 0.095 * scale);
+
+function strokeComic(ctx: Ctx, H: Head, path?: Path2D, scale = 1) {
+  ctx.strokeStyle = COMIC_INK;
+  ctx.lineWidth = comicW(H, scale);
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  if (path) ctx.stroke(path);
+  else ctx.stroke();
 }
 
 // ── 3D helpers ────────────────────────────────────────────────────────────────
@@ -222,18 +235,47 @@ export function eyeFrames(H: Head): EyeFrame[] {
 
 // ── Soft bits ─────────────────────────────────────────────────────────────────
 
-function pompom(ctx: Ctx, x: number, y: number, r: number, base = "#FFFFFF", shade = "#D5D9E2") {
+function pompom(ctx: Ctx, x: number, y: number, r: number, base = "#FFFFFF", shade = "#D5D9E2", cartoon = false) {
   ctx.save();
   ctx.translate(x, y);
   const n = 11;
+  const puffs: { bx: number; by: number; br: number }[] = [];
   for (let i = 0; i < n; i++) {
     const a = (i / n) * Math.PI * 2;
     const br = r * (0.34 + 0.06 * Math.sin(i * 2.3));
-    const bx = Math.cos(a) * r * 0.78;
-    const by = Math.sin(a) * r * 0.78;
-    ctx.fillStyle = rad(ctx, bx - br * 0.4, by - br * 0.5, 0, br * 1.3, [[0, base], [1, shade]]);
+    puffs.push({ bx: Math.cos(a) * r * 0.78, by: Math.sin(a) * r * 0.78, br });
+  }
+  if (cartoon) {
+    const out = Math.max(1.0, r * 0.24);
+    ctx.fillStyle = COMIC_INK;
+    for (const p of puffs) {
+      ctx.beginPath();
+      ctx.arc(p.bx, p.by, p.br + out, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.beginPath();
-    ctx.arc(bx, by, br, 0, Math.PI * 2);
+    ctx.arc(0, 0, r * 0.86 + out, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = base === "#FFFFFF" ? "#FFFDF5" : base;
+    for (const p of puffs) {
+      ctx.beginPath();
+      ctx.arc(p.bx, p.by, p.br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.86, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(24,18,42,0.12)";
+    ctx.beginPath();
+    ctx.arc(-r * 0.14, r * 0.14, r * 0.65, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  for (const p of puffs) {
+    ctx.fillStyle = rad(ctx, p.bx - p.br * 0.4, p.by - p.br * 0.5, 0, p.br * 1.3, [[0, base], [1, shade]]);
+    ctx.beginPath();
+    ctx.arc(p.bx, p.by, p.br, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.fillStyle = rad(ctx, -r * 0.3, -r * 0.35, 0, r * 1.05, [[0, base], [0.7, base], [1, shade]]);
@@ -244,11 +286,24 @@ function pompom(ctx: Ctx, x: number, y: number, r: number, base = "#FFFFFF", sha
 }
 
 /** Fuzzy band along a polyline (the Santa hat's trim). */
-function fuzzyBand(ctx: Ctx, arc: Pt[], thick: number, base = "#FFFFFF", shade = "#DADDE4") {
+function fuzzyBand(ctx: Ctx, arc: Pt[], thick: number, base = "#FFFFFF", shade = "#DADDE4", cartoon = false) {
   if (arc.length < 2) return;
   ctx.save();
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
+  if (cartoon) {
+    const out = Math.max(2, thick * 0.28);
+    polyline(ctx, arc);
+    ctx.strokeStyle = COMIC_INK;
+    ctx.lineWidth = thick + out;
+    ctx.stroke();
+    polyline(ctx, arc);
+    ctx.strokeStyle = base === "#FFFFFF" ? "#FFFDF5" : base;
+    ctx.lineWidth = thick * 0.86;
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   polyline(ctx, arc);
   ctx.strokeStyle = shade;
   ctx.lineWidth = thick;
@@ -288,11 +343,13 @@ function beanie(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
   // knit body
   ctx.save();
   ctx.clip(capClip(H, yCuff, s));
-  ctx.fillStyle = lin(ctx, H.rx * 0.5, -H.ry * 1.1, -H.rx * 0.6, H.ry * 0.2, [[0, "#7DB6FF"], [1, "#2F6FE0"]]);
+  ctx.fillStyle = H.cartoon
+    ? "#4D96FF"
+    : lin(ctx, H.rx * 0.5, -H.ry * 1.1, -H.rx * 0.6, H.ry * 0.2, [[0, "#7DB6FF"], [1, "#2F6FE0"]]);
   ctx.fill(head);
   if (!simple) {
     ctx.clip(head);
-    ctx.strokeStyle = "rgba(20,50,140,0.16)";
+    ctx.strokeStyle = H.cartoon ? "rgba(30,27,46,0.22)" : "rgba(20,50,140,0.16)";
     ctx.lineWidth = H.R * 0.045;
     ctx.lineCap = "round";
     for (let k = -6; k <= 6; k++) {
@@ -308,16 +365,24 @@ function beanie(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
     }
   }
   ctx.restore();
+  if (H.cartoon) {
+    ctx.save();
+    ctx.clip(capClip(H, yCuff, s));
+    strokeComic(ctx, H, head);
+    ctx.restore();
+  }
 
   // cuff — the band between yEdge and yCuff
   const cuffHead = bodyOutline(H.rx * s * 1.04, H.ry * s * 1.04);
   ctx.save();
   ctx.clip(capClip(H, yEdge, s * 1.04));
   ctx.clip(invert(capClip(H, yCuff, s * 1.04), H), "evenodd");
-  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.6, 0, -H.ry * 0.2, [[0, "#3C7BEA"], [1, "#2257C4"]]);
+  ctx.fillStyle = H.cartoon
+    ? "#2B6BE4"
+    : lin(ctx, 0, -H.ry * 0.6, 0, -H.ry * 0.2, [[0, "#3C7BEA"], [1, "#2257C4"]]);
   ctx.fill(cuffHead);
   ctx.clip(cuffHead);
-  ctx.strokeStyle = "rgba(10,30,100,0.22)";
+  ctx.strokeStyle = H.cartoon ? "rgba(30,27,46,0.28)" : "rgba(10,30,100,0.22)";
   ctx.lineWidth = H.R * 0.035;
   for (let k = -14; k <= 14; k++) {
     const lon = k * 0.115;
@@ -330,18 +395,29 @@ function beanie(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
     ctx.stroke();
   }
   ctx.restore();
+  if (H.cartoon) {
+    for (const yRing of [yEdge, yCuff]) {
+      const arc = frontArc(H, yRing, s * 1.04);
+      if (arc.length > 1) {
+        polyline(ctx, arc);
+        strokeComic(ctx, H, undefined, 0.9);
+      }
+    }
+  }
 
   // top highlight
   ctx.save();
   ctx.clip(capClip(H, yCuff, s));
   ctx.clip(head);
-  ctx.fillStyle = rad(ctx, H.rx * 0.3, -H.ry * 0.85, 0, H.R * 0.45, [[0, "rgba(255,255,255,0.35)"], [1, "rgba(255,255,255,0)"]]);
+  ctx.fillStyle = H.cartoon
+    ? rad(ctx, H.rx * 0.3, -H.ry * 0.85, 0, H.R * 0.42, [[0, "rgba(255,255,255,0.42)"], [0.65, "rgba(255,255,255,0.42)"], [1, "rgba(255,255,255,0)"]])
+    : rad(ctx, H.rx * 0.3, -H.ry * 0.85, 0, H.R * 0.45, [[0, "rgba(255,255,255,0.35)"], [1, "rgba(255,255,255,0)"]]);
   ctx.fill(head);
   ctx.restore();
 
   // pompom on a short spring
   const top = proj(H, [0, 1.08 * s, 0]);
-  pompom(ctx, top.x + H.physDx * H.rx * 0.25, top.y - H.R * 0.12 + H.physDy * H.ry * 0.15, H.R * 0.24);
+  pompom(ctx, top.x + H.physDx * H.rx * 0.25, top.y - H.R * 0.12 + H.physDy * H.ry * 0.15, H.R * 0.24, "#FFFFFF", "#D5D9E2", H.cartoon);
 }
 
 // ── Santa hat ─────────────────────────────────────────────────────────────────
@@ -373,14 +449,16 @@ function santaHat(ctx: Ctx, H: Head, body: Path2D) {
   fillAll(ctx, H);
   ctx.restore();
 
-  ctx.fillStyle = lin(ctx, -H.rx * 0.6, -H.ry * 1.6, H.rx * 0.7, -H.ry * 0.3, [[0, "#FF6B6B"], [0.55, "#E53935"], [1, "#B71C1C"]]);
+  ctx.fillStyle = H.cartoon
+    ? "#FF4757"
+    : lin(ctx, -H.rx * 0.6, -H.ry * 1.6, H.rx * 0.7, -H.ry * 0.3, [[0, "#FF6B6B"], [0.55, "#E53935"], [1, "#B71C1C"]]);
   ctx.fill(bag);
 
   // folds following the flop
   ctx.save();
   ctx.clip(bag);
   ctx.lineCap = "round";
-  ctx.strokeStyle = "rgba(90,0,0,0.20)";
+  ctx.strokeStyle = H.cartoon ? "rgba(120,10,30,0.28)" : "rgba(90,0,0,0.20)";
   for (const [a, b, w] of [[0.15, 0.55, 0.1], [0.45, 0.85, 0.08]]) {
     ctx.beginPath();
     ctx.moveTo(peak.x - H.rx * 0.1 + (Rt.x - L.x) * a * 0.3, peak.y + H.ry * 0.15);
@@ -388,12 +466,15 @@ function santaHat(ctx: Ctx, H: Head, body: Path2D) {
     ctx.lineWidth = H.R * w;
     ctx.stroke();
   }
-  ctx.fillStyle = rad(ctx, peak.x - H.rx * 0.25, peak.y + H.ry * 0.05, 0, H.R * 0.5, [[0, "rgba(255,255,255,0.32)"], [1, "rgba(255,255,255,0)"]]);
-  ctx.fill(bag);
+  if (!H.cartoon) {
+    ctx.fillStyle = rad(ctx, peak.x - H.rx * 0.25, peak.y + H.ry * 0.05, 0, H.R * 0.5, [[0, "rgba(255,255,255,0.32)"], [1, "rgba(255,255,255,0)"]]);
+    ctx.fill(bag);
+  }
   ctx.restore();
+  if (H.cartoon) strokeComic(ctx, H, bag);
 
-  fuzzyBand(ctx, arc, H.R * 0.3);
-  pompom(ctx, tip.x, tip.y + H.R * 0.04, H.R * 0.22);
+  fuzzyBand(ctx, arc, H.R * 0.3, "#FFFFFF", "#DADDE4", H.cartoon);
+  pompom(ctx, tip.x, tip.y + H.R * 0.04, H.R * 0.22, "#FFFFFF", "#D5D9E2", H.cartoon);
 }
 
 // ── Party hat ─────────────────────────────────────────────────────────────────
@@ -421,13 +502,15 @@ function partyHat(ctx: Ctx, H: Head, simple: boolean) {
   cone.quadraticCurveTo((right.x + apex.x) / 2 + H.rx * 0.06, (right.y + apex.y) / 2, right.x, right.y);
   for (let i = front.length - 1; i >= 0; i--) cone.lineTo(front[i].x, front[i].y);
   cone.closePath();
-  ctx.fillStyle = lin(ctx, left.x, apex.y, right.x, left.y, [[0, "#FF9BD0"], [0.5, "#F15BAE"], [1, "#C2187A"]]);
+  ctx.fillStyle = H.cartoon
+    ? "#FF5CA8"
+    : lin(ctx, left.x, apex.y, right.x, left.y, [[0, "#FF9BD0"], [0.5, "#F15BAE"], [1, "#C2187A"]]);
   ctx.fill(cone);
 
   ctx.save();
   ctx.clip(cone);
   if (!simple) {
-    ctx.fillStyle = "rgba(255,255,255,0.92)";
+    ctx.fillStyle = H.cartoon ? "#FFFDF5" : "rgba(255,255,255,0.92)";
     const dots = [[0.25, -0.35], [0.3, 0.3], [0.55, -0.05], [0.72, 0.28], [0.8, -0.3], [0.45, 0.6], [0.48, -0.65]];
     for (const [t, u] of dots) {
       const bx = left.x + (right.x - left.x) * (0.5 + u * 0.5);
@@ -440,18 +523,28 @@ function partyHat(ctx: Ctx, H: Head, simple: boolean) {
       ctx.fill();
     }
   }
-  ctx.fillStyle = lin(ctx, left.x, 0, right.x, 0, [[0, "rgba(255,255,255,0.28)"], [0.35, "rgba(255,255,255,0)"], [1, "rgba(80,0,40,0.18)"]]);
-  ctx.fill(cone);
+  if (!H.cartoon) {
+    ctx.fillStyle = lin(ctx, left.x, 0, right.x, 0, [[0, "rgba(255,255,255,0.28)"], [0.35, "rgba(255,255,255,0)"], [1, "rgba(80,0,40,0.18)"]]);
+    ctx.fill(cone);
+  }
   ctx.restore();
+  if (H.cartoon) strokeComic(ctx, H, cone);
 
   if (front.length > 1) {
+    if (H.cartoon) {
+      polyline(ctx, front);
+      ctx.strokeStyle = COMIC_INK;
+      ctx.lineWidth = H.R * 0.07 + comicW(H, 1.15);
+      ctx.lineCap = "round";
+      ctx.stroke();
+    }
     polyline(ctx, front);
-    ctx.strokeStyle = "#FFD84D";
+    ctx.strokeStyle = "#FFE066";
     ctx.lineWidth = H.R * 0.07;
     ctx.lineCap = "round";
     ctx.stroke();
   }
-  pompom(ctx, apex.x, apex.y - H.R * 0.04, H.R * 0.16, "#FFE27A", "#F2B705");
+  pompom(ctx, apex.x, apex.y - H.R * 0.04, H.R * 0.16, "#FFE27A", "#F2B705", H.cartoon);
 }
 
 // ── Crown ─────────────────────────────────────────────────────────────────────
@@ -486,20 +579,25 @@ function crownPart(ctx: Ctx, H: Head, side: number, simple: boolean) {
   shape.closePath();
 
   const dark = side < 0;
-  ctx.fillStyle = lin(ctx, 0, -H.ry * 1.05, 0, -H.ry * 0.45, dark
-    ? [[0, "#C98A12"], [1, "#8A5A06"]]
-    : [[0, "#FFE58A"], [0.5, "#FBBF24"], [1, "#D08A0B"]]);
+  ctx.fillStyle = H.cartoon
+    ? dark ? "#D99B16" : "#FFD43B"
+    : lin(ctx, 0, -H.ry * 1.05, 0, -H.ry * 0.45, dark
+      ? [[0, "#C98A12"], [1, "#8A5A06"]]
+      : [[0, "#FFE58A"], [0.5, "#FBBF24"], [1, "#D08A0B"]]);
   ctx.fill(shape);
+  if (H.cartoon) strokeComic(ctx, H, shape, 0.9);
   if (dark) return;
 
-  ctx.save();
-  ctx.clip(shape);
-  ctx.fillStyle = lin(ctx, -H.rx, 0, H.rx, 0, [
-    [0, "rgba(120,70,0,0.25)"], [0.45, "rgba(255,255,255,0)"],
-    [0.62, "rgba(255,255,255,0.35)"], [1, "rgba(120,70,0,0.25)"],
-  ]);
-  ctx.fill(shape);
-  ctx.restore();
+  if (!H.cartoon) {
+    ctx.save();
+    ctx.clip(shape);
+    ctx.fillStyle = lin(ctx, -H.rx, 0, H.rx, 0, [
+      [0, "rgba(120,70,0,0.25)"], [0.45, "rgba(255,255,255,0)"],
+      [0.62, "rgba(255,255,255,0.35)"], [1, "rgba(120,70,0,0.25)"],
+    ]);
+    ctx.fill(shape);
+    ctx.restore();
+  }
   if (simple) return;
 
   const gems = ["#EF4444", "#3B82F6", "#22C55E", "#A855F7"];
@@ -512,13 +610,17 @@ function crownPart(ctx: Ctx, H: Head, side: number, simple: boolean) {
     const r = H.R * 0.055;
     ctx.beginPath();
     ctx.arc(tipP.x, tipP.y - r * 0.5, r, 0, Math.PI * 2);
-    ctx.fillStyle = rad(ctx, tipP.x - r * 0.3, tipP.y - r, 0, r * 1.2, [[0, "#FFF6CC"], [1, "#E0A21A"]]);
+    ctx.fillStyle = H.cartoon
+      ? "#FFE066"
+      : rad(ctx, tipP.x - r * 0.3, tipP.y - r, 0, r * 1.2, [[0, "#FFF6CC"], [1, "#E0A21A"]]);
     ctx.fill();
+    if (H.cartoon) strokeComic(ctx, H, undefined, 0.65);
     const gr = H.R * 0.075;
     ctx.beginPath();
     ctx.ellipse(mid.x, mid.y, gr * Math.max(0.35, mid.z), gr, 0, 0, Math.PI * 2);
     ctx.fillStyle = gems[k % gems.length];
     ctx.fill();
+    if (H.cartoon) strokeComic(ctx, H, undefined, 0.65);
     ctx.beginPath();
     ctx.arc(mid.x - gr * 0.25 * mid.z, mid.y - gr * 0.35, gr * 0.28, 0, Math.PI * 2);
     ctx.fillStyle = "rgba(255,255,255,0.75)";
@@ -562,8 +664,12 @@ function closedPath(pts: Pt[]): Path2D {
 
 /** The whole brim, behind the head; front() paints its front half again. */
 function witchHatBack(ctx: Ctx, H: Head) {
-  ctx.fillStyle = lin(ctx, 0, -H.ry, 0, -H.ry * 0.4, [[0, "#2A0A4F"], [1, "#3B0F6B"]]);
-  ctx.fill(closedPath(witchBrim(H)));
+  const brim = closedPath(witchBrim(H));
+  ctx.fillStyle = H.cartoon
+    ? "#6D28D9"
+    : lin(ctx, 0, -H.ry, 0, -H.ry * 0.4, [[0, "#2A0A4F"], [1, "#3B0F6B"]]);
+  ctx.fill(brim);
+  if (H.cartoon) strokeComic(ctx, H, brim);
 }
 
 function witchHatFront(ctx: Ctx, H: Head, body: Path2D) {
@@ -578,9 +684,13 @@ function witchHatFront(ctx: Ctx, H: Head, body: Path2D) {
   fillAll(ctx, H);
   ctx.restore();
 
-  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.9, 0, -H.ry * 0.3, [[0, "#5B21B6"], [1, "#3B0764"]]);
+  ctx.fillStyle = H.cartoon
+    ? "#7C3AED"
+    : lin(ctx, 0, -H.ry * 0.9, 0, -H.ry * 0.3, [[0, "#5B21B6"], [1, "#3B0764"]]);
   ctx.fill(brim);
-  if (fr.length > 1) {
+  if (H.cartoon) {
+    strokeComic(ctx, H, brim);
+  } else if (fr.length > 1) {
     polyline(ctx, fr);
     ctx.strokeStyle = "rgba(190,150,255,0.35)";
     ctx.lineWidth = H.R * 0.035;
@@ -606,18 +716,22 @@ function witchHatFront(ctx: Ctx, H: Head, body: Path2D) {
   cone.bezierCurveTo(br.x - H.rx * 0.18, c.y - H.ry * 0.45, br.x - H.rx * 0.02, br.y - H.ry * 0.2, br.x, br.y);
   for (let i = capFront.length - 1; i >= 0; i--) cone.lineTo(capFront[i].x, capFront[i].y);
   cone.closePath();
-  ctx.fillStyle = lin(ctx, bl.x, top.y, br.x, bl.y, [[0, "#7C3AED"], [0.55, "#4C1D95"], [1, "#2E1065"]]);
+  ctx.fillStyle = H.cartoon
+    ? "#8B5CF6"
+    : lin(ctx, bl.x, top.y, br.x, bl.y, [[0, "#7C3AED"], [0.55, "#4C1D95"], [1, "#2E1065"]]);
   ctx.fill(cone);
 
   ctx.save();
   ctx.clip(cone);
-  ctx.fillStyle = lin(ctx, bl.x, 0, br.x, 0, [[0, "rgba(255,255,255,0.22)"], [0.4, "rgba(255,255,255,0)"], [1, "rgba(0,0,0,0.15)"]]);
-  ctx.fill(cone);
+  if (!H.cartoon) {
+    ctx.fillStyle = lin(ctx, bl.x, 0, br.x, 0, [[0, "rgba(255,255,255,0.22)"], [0.4, "rgba(255,255,255,0)"], [1, "rgba(0,0,0,0.15)"]]);
+    ctx.fill(cone);
+  }
   // crease where the tip bends
   ctx.beginPath();
   ctx.moveTo(top.x - H.rx * 0.05, top.y + H.ry * 0.05);
   ctx.quadraticCurveTo(top.x + H.rx * 0.1, top.y + H.ry * 0.12, top.x + H.rx * 0.2, top.y + H.ry * 0.06);
-  ctx.strokeStyle = "rgba(20,0,40,0.35)";
+  ctx.strokeStyle = H.cartoon ? COMIC_INK : "rgba(20,0,40,0.35)";
   ctx.lineWidth = H.R * 0.05;
   ctx.lineCap = "round";
   ctx.stroke();
@@ -627,11 +741,12 @@ function witchHatFront(ctx: Ctx, H: Head, body: Path2D) {
   ctx.beginPath();
   ctx.moveTo(bl.x - 2, bl.y - lift);
   ctx.quadraticCurveTo(fc.x, 2 * (fc.y - lift) - (bl.y + br.y) / 2, br.x + 2, br.y - lift);
-  ctx.strokeStyle = "#F97316";
+  ctx.strokeStyle = H.cartoon ? "#FF8A2B" : "#F97316";
   ctx.lineWidth = H.ry * 0.17;
   ctx.lineCap = "butt";
   ctx.stroke();
   ctx.restore();
+  if (H.cartoon) strokeComic(ctx, H, cone);
 
   // buckle
   const bw = H.R * 0.2;
@@ -639,8 +754,9 @@ function witchHatFront(ctx: Ctx, H: Head, body: Path2D) {
   ctx.save();
   ctx.translate(fc.x, fc.y - H.ry * 0.11);
   roundRect(ctx, -bw / 2, -bh / 2, bw, bh, bh * 0.25);
-  ctx.fillStyle = "#FCD34D";
+  ctx.fillStyle = H.cartoon ? "#FFE066" : "#FCD34D";
   ctx.fill();
+  if (H.cartoon) strokeComic(ctx, H, undefined, 0.7);
   roundRect(ctx, -bw / 2 + bw * 0.24, -bh / 2 + bh * 0.28, bw * 0.52, bh * 0.44, bh * 0.1);
   ctx.fillStyle = "#C2410C";
   ctx.fill();
@@ -679,15 +795,16 @@ function sunglasses(ctx: Ctx, H: Head, body: Path2D) {
     ctx.translate(e.x, e.y);
     ctx.scale(e.fx, e.fy);
     roundRect(ctx, -w / 2, -h / 2, w, h, h * 0.42);
-    ctx.fillStyle = "rgba(17,19,23,0.82)";
+    ctx.fillStyle = H.cartoon ? "#1E1B2E" : "rgba(17,19,23,0.82)";
     ctx.fill();
-    ctx.lineWidth = H.R * 0.05;
-    ctx.strokeStyle = "#0B0C0F";
+    ctx.lineWidth = H.cartoon ? comicW(H, 0.95) : H.R * 0.05;
+    ctx.strokeStyle = H.cartoon ? COMIC_INK : "#0B0C0F";
     ctx.stroke();
     ctx.beginPath();
     ctx.moveTo(-w * 0.28, -h * 0.05);
     ctx.lineTo(-w * 0.05, -h * 0.3);
-    ctx.strokeStyle = "rgba(255,255,255,0.45)";
+    ctx.strokeStyle = H.cartoon ? "rgba(255,255,255,0.75)" : "rgba(255,255,255,0.45)";
+    if (H.cartoon) ctx.lineWidth = Math.max(0.8, H.R * 0.06);
     ctx.stroke();
     ctx.restore();
   }
@@ -724,14 +841,19 @@ function roundGlasses(ctx: Ctx, H: Head, body: Path2D) {
     ctx.scale(e.fx, e.fy);
     ctx.beginPath();
     ctx.arc(0, 0, d / 2, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(190,225,255,0.18)";
+    ctx.fillStyle = H.cartoon ? "rgba(125,211,252,0.34)" : "rgba(190,225,255,0.18)";
     ctx.fill();
+    if (H.cartoon) {
+      ctx.lineWidth = comicW(H, 1.05);
+      ctx.strokeStyle = COMIC_INK;
+      ctx.stroke();
+    }
     ctx.lineWidth = H.R * 0.065;
-    ctx.strokeStyle = "#9A5A1A";
+    ctx.strokeStyle = H.cartoon ? "#D97706" : "#9A5A1A";
     ctx.stroke();
     ctx.beginPath();
     ctx.arc(0, 0, d / 2 - H.R * 0.03, Math.PI * 1.1, Math.PI * 1.45);
-    ctx.strokeStyle = "rgba(255,255,255,0.55)";
+    ctx.strokeStyle = H.cartoon ? "rgba(255,255,255,0.8)" : "rgba(255,255,255,0.55)";
     ctx.lineWidth = H.R * 0.03;
     ctx.stroke();
     ctx.restore();
@@ -755,11 +877,13 @@ function scarf(ctx: Ctx, H: Head) {
 
   ctx.save();
   ctx.clip(bodyOutline(H.rx * s, H.ry * s));
-  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.2, 0, H.ry * 0.7, [[0, "#F87171"], [1, "#B91C1C"]]);
+  ctx.fillStyle = H.cartoon
+    ? "#FF4D4F"
+    : lin(ctx, 0, -H.ry * 0.2, 0, H.ry * 0.7, [[0, "#F87171"], [1, "#B91C1C"]]);
   ctx.fill(band);
   ctx.save();
   ctx.clip(band);
-  ctx.strokeStyle = "rgba(255,255,255,0.85)";
+  ctx.strokeStyle = H.cartoon ? "#FFF9E6" : "rgba(255,255,255,0.85)";
   ctx.lineCap = "round";
   for (const lon of [-1.0, -0.45, 0.1, 0.65, 1.2]) {
     const a = proj(H, surf(y0, lon, s));
@@ -772,8 +896,11 @@ function scarf(ctx: Ctx, H: Head) {
     ctx.stroke();
   }
   ctx.restore();
-  ctx.fillStyle = lin(ctx, 0, -H.ry * 0.5, 0, H.ry * 0.3, [[0, "rgba(255,255,255,0.18)"], [1, "rgba(0,0,0,0.1)"]]);
-  ctx.fill(band);
+  if (!H.cartoon) {
+    ctx.fillStyle = lin(ctx, 0, -H.ry * 0.5, 0, H.ry * 0.3, [[0, "rgba(255,255,255,0.18)"], [1, "rgba(0,0,0,0.1)"]]);
+    ctx.fill(band);
+  }
+  if (H.cartoon) strokeComic(ctx, H, band, 0.9);
   ctx.restore();
 
   // the hanging end, from the knot
@@ -786,16 +913,19 @@ function scarf(ctx: Ctx, H: Head) {
   end.lineTo(k.x + H.R * 0.06 + sw * 1.4, k.y + H.ry * 0.6);
   end.quadraticCurveTo(k.x + H.R * 0.02 + sw, k.y + H.ry * 0.3, k.x + H.R * 0.12, k.y);
   end.closePath();
-  ctx.fillStyle = lin(ctx, 0, k.y, 0, k.y + H.ry * 0.6, [[0, "#EF4444"], [1, "#B91C1C"]]);
+  ctx.fillStyle = H.cartoon
+    ? "#FF4D4F"
+    : lin(ctx, 0, k.y, 0, k.y + H.ry * 0.6, [[0, "#EF4444"], [1, "#B91C1C"]]);
   ctx.fill(end);
   ctx.save();
   ctx.clip(end);
-  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  ctx.fillStyle = H.cartoon ? "#FFF9E6" : "rgba(255,255,255,0.85)";
   for (const t of [0.35, 0.7]) ctx.fillRect(k.x - H.R * 0.4 + sw, k.y + H.ry * 0.62 * t, H.R * 0.8, H.R * 0.07);
   ctx.restore();
+  if (H.cartoon) strokeComic(ctx, H, end, 0.9);
   // fringe
-  ctx.strokeStyle = "#DC2626";
-  ctx.lineWidth = H.R * 0.035;
+  ctx.strokeStyle = H.cartoon ? COMIC_INK : "#DC2626";
+  ctx.lineWidth = H.R * (H.cartoon ? 0.045 : 0.035);
   ctx.lineCap = "round";
   for (let i = 0; i < 4; i++) {
     const fx = k.x - H.R * 0.17 + sw * 1.4 + i * H.R * 0.075;
@@ -807,8 +937,11 @@ function scarf(ctx: Ctx, H: Head) {
   // knot
   ctx.beginPath();
   ctx.ellipse(k.x, k.y, H.R * 0.17, H.R * 0.14, 0.2, 0, Math.PI * 2);
-  ctx.fillStyle = rad(ctx, k.x - H.R * 0.05, k.y - H.R * 0.05, 0, H.R * 0.2, [[0, "#F87171"], [1, "#B91C1C"]]);
+  ctx.fillStyle = H.cartoon
+    ? "#FF6B6B"
+    : rad(ctx, k.x - H.R * 0.05, k.y - H.R * 0.05, 0, H.R * 0.2, [[0, "#F87171"], [1, "#B91C1C"]]);
   ctx.fill();
+  if (H.cartoon) strokeComic(ctx, H, undefined, 0.85);
 }
 
 // ── Pumpkin (the body colours come from the engine) ───────────────────────────
@@ -829,13 +962,15 @@ function pumpkin(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
       if (pts.length < 2) continue;
       const zz = pts[Math.floor(pts.length / 2)].z;
       polyline(ctx, pts);
-      ctx.strokeStyle = `rgba(150,50,0,${0.22 * zz})`;
-      ctx.lineWidth = H.R * 0.12;
+      ctx.strokeStyle = H.cartoon ? `rgba(30,27,46,${0.48 * zz})` : `rgba(150,50,0,${0.22 * zz})`;
+      ctx.lineWidth = H.R * (H.cartoon ? 0.075 : 0.12);
       ctx.stroke();
-      polyline(ctx, pts.map((q) => ({ x: q.x + H.R * 0.07, y: q.y })));
-      ctx.strokeStyle = `rgba(255,220,170,${0.18 * zz})`;
-      ctx.lineWidth = H.R * 0.04;
-      ctx.stroke();
+      if (!H.cartoon) {
+        polyline(ctx, pts.map((q) => ({ x: q.x + H.R * 0.07, y: q.y })));
+        ctx.strokeStyle = `rgba(255,220,170,${0.18 * zz})`;
+        ctx.lineWidth = H.R * 0.04;
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -847,8 +982,9 @@ function pumpkin(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
   ctx.lineTo(t.x + H.R * 0.13, t.y - H.R * 0.22);
   ctx.quadraticCurveTo(t.x + H.R * 0.04, t.y - H.R * 0.15, t.x + H.R * 0.08, t.y + H.R * 0.04);
   ctx.closePath();
-  ctx.fillStyle = lin(ctx, t.x - H.R * 0.1, 0, t.x + H.R * 0.1, 0, [[0, "#65A30D"], [1, "#3F6212"]]);
+  ctx.fillStyle = H.cartoon ? "#65C430" : lin(ctx, t.x - H.R * 0.1, 0, t.x + H.R * 0.1, 0, [[0, "#65A30D"], [1, "#3F6212"]]);
   ctx.fill();
+  if (H.cartoon) strokeComic(ctx, H, undefined, 0.8);
   // leaf
   ctx.save();
   ctx.translate(t.x - H.R * 0.06, t.y - H.R * 0.02);
@@ -857,8 +993,9 @@ function pumpkin(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
   ctx.moveTo(0, 0);
   ctx.quadraticCurveTo(-H.R * 0.18, -H.R * 0.2, -H.R * 0.38, -H.R * 0.02);
   ctx.quadraticCurveTo(-H.R * 0.18, H.R * 0.1, 0, 0);
-  ctx.fillStyle = lin(ctx, 0, -H.R * 0.15, -H.R * 0.3, 0, [[0, "#84CC16"], [1, "#4D7C0F"]]);
+  ctx.fillStyle = H.cartoon ? "#84CC16" : lin(ctx, 0, -H.R * 0.15, -H.R * 0.3, 0, [[0, "#84CC16"], [1, "#4D7C0F"]]);
   ctx.fill();
+  if (H.cartoon) strokeComic(ctx, H, undefined, 0.75);
   ctx.beginPath();
   ctx.moveTo(-H.R * 0.02, -H.R * 0.01);
   ctx.quadraticCurveTo(-H.R * 0.18, -H.R * 0.08, -H.R * 0.32, -H.R * 0.03);
@@ -894,20 +1031,22 @@ function bow(ctx: Ctx, H: Head) {
     ctx.moveTo(0, 0);
     ctx.bezierCurveTo(sd * s * 0.6, -s * 0.85, sd * s * 1.35, -s * 0.55, sd * s * 1.15, 0);
     ctx.bezierCurveTo(sd * s * 1.35, s * 0.55, sd * s * 0.6, s * 0.85, 0, 0);
-    ctx.fillStyle = lin(ctx, 0, -s, 0, s, [[0, "#FF8CC6"], [1, "#DB2777"]]);
+    ctx.fillStyle = H.cartoon ? "#FF6BB5" : lin(ctx, 0, -s, 0, s, [[0, "#FF8CC6"], [1, "#DB2777"]]);
     ctx.fill();
+    if (H.cartoon) strokeComic(ctx, H, undefined, 0.8);
     ctx.beginPath();
     ctx.moveTo(sd * s * 0.25, -s * 0.05);
     ctx.quadraticCurveTo(sd * s * 0.7, -s * 0.15, sd * s * 0.95, -s * 0.05);
-    ctx.strokeStyle = "rgba(140,10,70,0.35)";
-    ctx.lineWidth = s * 0.08;
+    ctx.strokeStyle = H.cartoon ? COMIC_INK : "rgba(140,10,70,0.35)";
+    ctx.lineWidth = s * (H.cartoon ? 0.1 : 0.08);
     ctx.lineCap = "round";
     ctx.stroke();
   }
   ctx.beginPath();
   ctx.ellipse(0, 0, s * 0.24, s * 0.3, 0, 0, Math.PI * 2);
-  ctx.fillStyle = rad(ctx, -s * 0.06, -s * 0.1, 0, s * 0.35, [[0, "#FFB3D9"], [1, "#C2185B"]]);
+  ctx.fillStyle = H.cartoon ? "#FF8CC6" : rad(ctx, -s * 0.06, -s * 0.1, 0, s * 0.35, [[0, "#FFB3D9"], [1, "#C2185B"]]);
   ctx.fill();
+  if (H.cartoon) strokeComic(ctx, H, undefined, 0.8);
   ctx.restore();
 }
 
@@ -925,14 +1064,18 @@ function bunnyEars(ctx: Ctx, H: Head) {
     ctx.translate(root.x, root.y - earH * 0.15);
     ctx.beginPath();
     ctx.ellipse(0, 0, hw, earH / 2, 0, 0, Math.PI * 2);
-    ctx.fillStyle = "#F9F0F0";
+    ctx.fillStyle = H.cartoon ? "#FFF9F5" : "#F9F0F0";
     ctx.fill();
-    ctx.strokeStyle = "rgba(0,0,0,0.06)";
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
+    if (H.cartoon) {
+      strokeComic(ctx, H, undefined, 0.95);
+    } else {
+      ctx.strokeStyle = "rgba(0,0,0,0.06)";
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    }
     ctx.beginPath();
     ctx.ellipse(0, -earH / 2 + R * 0.1 + earH * 0.325, hw * 0.5, earH * 0.325, 0, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(252,165,165,0.7)";
+    ctx.fillStyle = H.cartoon ? "#FF9EB5" : "rgba(252,165,165,0.7)";
     ctx.fill();
     ctx.restore();
   }
@@ -996,6 +1139,7 @@ function pointedEar(ctx: Ctx, H: Head, sd: number, outer: string, inner: string)
   ctx.closePath();
   ctx.fillStyle = outer;
   ctx.fill();
+  if (H.cartoon) strokeComic(ctx, H, undefined, 0.95);
   ctx.beginPath();
   ctx.moveTo(root.x - half * 0.5, root.y);
   ctx.lineTo(tip.x - sd * R * 0.02, tip.y + R * 0.18);
@@ -1010,6 +1154,7 @@ function roundEar(ctx: Ctx, H: Head, sd: number, outer: string, inner: string) {
   const R = H.R;
   const root = proj(H, [sd * 0.62, 0.78, 0]);
   ellipse(ctx, root.x, root.y - R * 0.12, R * 0.27, R * 0.25, outer);
+  if (H.cartoon) strokeComic(ctx, H, undefined, 0.95);
   ellipse(ctx, root.x, root.y - R * 0.1, R * 0.14, R * 0.13, inner);
 }
 
@@ -1017,10 +1162,10 @@ function animalBehind(ctx: Ctx, outfit: Outfit, H: Head) {
   const R = H.R;
   for (const sd of [-1, 1]) {
     switch (outfit) {
-      case "cat": pointedEar(ctx, H, sd, "#9A9AA3", "#F4A6C0"); break;
-      case "fox": pointedEar(ctx, H, sd, "#E8772E", "#2B1C14"); break;
-      case "bear": roundEar(ctx, H, sd, "#8B5A3C", "#C99A72"); break;
-      case "panda": roundEar(ctx, H, sd, "#2E2E34", "#2E2E34"); break;
+      case "cat": pointedEar(ctx, H, sd, H.cartoon ? "#A7A8BA" : "#9A9AA3", H.cartoon ? "#FF8FB1" : "#F4A6C0"); break;
+      case "fox": pointedEar(ctx, H, sd, H.cartoon ? "#FF7A2F" : "#E8772E", H.cartoon ? "#252236" : "#2B1C14"); break;
+      case "bear": roundEar(ctx, H, sd, H.cartoon ? "#A66A3E" : "#8B5A3C", H.cartoon ? "#E8B88A" : "#C99A72"); break;
+      case "panda": roundEar(ctx, H, sd, H.cartoon ? "#252236" : "#2E2E34", H.cartoon ? "#433E5C" : "#2E2E34"); break;
       case "owl": {
         // Ear tufts: two feathered points, leaning out.
         const root = proj(H, [sd * 0.55, 0.84, 0]);
@@ -1029,8 +1174,9 @@ function animalBehind(ctx: Ctx, outfit: Outfit, H: Head) {
         ctx.quadraticCurveTo(root.x + sd * R * 0.05, root.y - R * 0.3, root.x + sd * R * 0.32, root.y - R * 0.5);
         ctx.quadraticCurveTo(root.x + sd * R * 0.12, root.y - R * 0.1, root.x + R * 0.2, root.y + R * 0.06);
         ctx.closePath();
-        ctx.fillStyle = "#7A5236";
+        ctx.fillStyle = H.cartoon ? "#A46434" : "#7A5236";
         ctx.fill();
+        if (H.cartoon) strokeComic(ctx, H, undefined, 0.9);
         break;
       }
       default: break;
@@ -1049,11 +1195,16 @@ function animalUnderEyes(ctx: Ctx, outfit: Outfit, H: Head) {
         ctx.save();
         ctx.translate(e.x, e.y);
         ctx.scale(e.fx, e.fy);
-        ellipse(ctx, 0, 0, R * 0.36, R * 0.38, "#E9D3B0");
-        ctx.lineWidth = Math.max(0.6, R * 0.04);
-        ctx.strokeStyle = "#B98C5A";
-        ctx.stroke();
-        ellipse(ctx, 0, 0, R * 0.2, R * 0.22, "#F2A13A");
+        ellipse(ctx, 0, 0, R * 0.36, R * 0.38, H.cartoon ? "#F8E5C2" : "#E9D3B0");
+        if (H.cartoon) {
+          strokeComic(ctx, H, undefined, 0.72);
+        } else {
+          ctx.lineWidth = Math.max(0.6, R * 0.04);
+          ctx.strokeStyle = "#B98C5A";
+          ctx.stroke();
+        }
+        ellipse(ctx, 0, 0, R * 0.2, R * 0.22, H.cartoon ? "#FFB020" : "#F2A13A");
+        if (H.cartoon) strokeComic(ctx, H, undefined, 0.55);
         ctx.restore();
       }
       break;
@@ -1064,17 +1215,27 @@ function animalUnderEyes(ctx: Ctx, outfit: Outfit, H: Head) {
         ctx.save();
         ctx.translate(e.x, e.y + R * 0.03);
         ctx.scale(e.fx, e.fy);
-        ellipse(ctx, 0, 0, R * 0.24, R * 0.3, "#5A5A62", e.sd * -0.5);
+        ellipse(ctx, 0, 0, R * 0.24, R * 0.3, H.cartoon ? "#3A374E" : "#5A5A62", e.sd * -0.5);
+        if (H.cartoon) strokeComic(ctx, H, undefined, 0.65);
         ctx.restore();
       }
       break;
     case "fox":
       // A white muzzle over the lower face.
-      onFace(ctx, H, -0.5, -0.3, (c) => ellipse(c, 0, 0, R * 0.42, R * 0.3, "#FFF6EC"));
-      onFace(ctx, H, -0.5, 0.3, (c) => ellipse(c, 0, 0, R * 0.42, R * 0.3, "#FFF6EC"));
+      onFace(ctx, H, -0.5, -0.3, (c) => {
+        ellipse(c, 0, 0, R * 0.42, R * 0.3, H.cartoon ? "#FFF8EC" : "#FFF6EC");
+        if (H.cartoon) strokeComic(c, H, undefined, 0.55);
+      });
+      onFace(ctx, H, -0.5, 0.3, (c) => {
+        ellipse(c, 0, 0, R * 0.42, R * 0.3, H.cartoon ? "#FFF8EC" : "#FFF6EC");
+        if (H.cartoon) strokeComic(c, H, undefined, 0.55);
+      });
       break;
     case "bear":
-      onFace(ctx, H, -0.42, 0, (c) => ellipse(c, 0, 0, R * 0.36, R * 0.26, "#E3C29B"));
+      onFace(ctx, H, -0.42, 0, (c) => {
+        ellipse(c, 0, 0, R * 0.36, R * 0.26, H.cartoon ? "#F3D2A6" : "#E3C29B");
+        if (H.cartoon) strokeComic(c, H, undefined, 0.65);
+      });
       break;
     default: break;
   }
@@ -1083,8 +1244,8 @@ function animalUnderEyes(ctx: Ctx, outfit: Outfit, H: Head) {
 /** Nose, beak, mouth and whiskers, in front of everything. */
 function animalFront(ctx: Ctx, outfit: Outfit, H: Head, simple: boolean) {
   const R = H.R;
-  const ink = "rgba(40,28,24,0.85)";
-  const lw = Math.max(0.6, R * 0.05);
+  const ink = H.cartoon ? COMIC_INK : "rgba(40,28,24,0.85)";
+  const lw = Math.max(0.6, R * (H.cartoon ? 0.065 : 0.05));
   switch (outfit) {
     case "owl":
       onFace(ctx, H, -0.3, 0, (c) => {
@@ -1093,8 +1254,9 @@ function animalFront(ctx: Ctx, outfit: Outfit, H: Head, simple: boolean) {
         c.lineTo(R * 0.1, -R * 0.06);
         c.lineTo(0, R * 0.16);
         c.closePath();
-        c.fillStyle = "#E0A030";
+        c.fillStyle = H.cartoon ? "#FF9F1C" : "#E0A030";
         c.fill();
+        if (H.cartoon) strokeComic(c, H, undefined, 0.65);
       });
       break;
     case "cat":
@@ -1104,8 +1266,9 @@ function animalFront(ctx: Ctx, outfit: Outfit, H: Head, simple: boolean) {
         c.lineTo(R * 0.07, -R * 0.03);
         c.lineTo(0, R * 0.06);
         c.closePath();
-        c.fillStyle = "#F48FB1";
+        c.fillStyle = H.cartoon ? "#FF75A0" : "#F48FB1";
         c.fill();
+        if (H.cartoon) strokeComic(c, H, undefined, 0.55);
         // The "w" of the mouth.
         c.beginPath();
         c.moveTo(-R * 0.12, R * 0.12);
@@ -1119,9 +1282,9 @@ function animalFront(ctx: Ctx, outfit: Outfit, H: Head, simple: boolean) {
       if (!simple) {
         for (const sd of [-1, 1]) {
           onFace(ctx, H, -0.36, sd * 0.42, (c) => {
-            c.lineWidth = Math.max(0.5, R * 0.03);
+            c.lineWidth = Math.max(0.5, R * (H.cartoon ? 0.042 : 0.03));
             c.lineCap = "round";
-            c.strokeStyle = "rgba(40,28,24,0.55)";
+            c.strokeStyle = H.cartoon ? COMIC_INK : "rgba(40,28,24,0.55)";
             for (const dy of [-0.06, 0.04]) {
               c.beginPath();
               c.moveTo(0, R * dy);
@@ -1133,21 +1296,29 @@ function animalFront(ctx: Ctx, outfit: Outfit, H: Head, simple: boolean) {
       }
       break;
     case "fox":
-      onFace(ctx, H, -0.36, 0, (c) => ellipse(c, 0, 0, R * 0.09, R * 0.065, "#1A1412"));
+      onFace(ctx, H, -0.36, 0, (c) => {
+        ellipse(c, 0, 0, R * 0.09, R * 0.065, H.cartoon ? COMIC_INK : "#1A1412");
+        if (H.cartoon && R >= 10) ellipse(c, -R * 0.03, -R * 0.02, R * 0.025, R * 0.02, "#FFFFFF");
+      });
       break;
     case "bear":
       onFace(ctx, H, -0.34, 0, (c) => {
-        ellipse(c, 0, 0, R * 0.1, R * 0.07, "#3B2618");
+        ellipse(c, 0, 0, R * 0.1, R * 0.07, H.cartoon ? COMIC_INK : "#3B2618");
+        if (H.cartoon && R >= 10) ellipse(c, -R * 0.03, -R * 0.02, R * 0.025, R * 0.02, "#FFFFFF");
         c.beginPath();
         c.moveTo(0, R * 0.06);
         c.lineTo(0, R * 0.14);
         c.lineWidth = lw;
-        c.strokeStyle = "#3B2618";
+        c.lineCap = "round";
+        c.strokeStyle = H.cartoon ? COMIC_INK : "#3B2618";
         c.stroke();
       });
       break;
     case "panda":
-      onFace(ctx, H, -0.36, 0, (c) => ellipse(c, 0, 0, R * 0.08, R * 0.06, "#2E2E34"));
+      onFace(ctx, H, -0.36, 0, (c) => {
+        ellipse(c, 0, 0, R * 0.08, R * 0.06, H.cartoon ? COMIC_INK : "#2E2E34");
+        if (H.cartoon && R >= 10) ellipse(c, -R * 0.025, -R * 0.018, R * 0.022, R * 0.018, "#FFFFFF");
+      });
       break;
     default: break;
   }
@@ -1331,9 +1502,9 @@ export function drawOutfitFront(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitSta
 const INK = "rgb(26,20,18)";
 
 /** A little Mochi wearing `outfit`, centred in a `size`×`size` icon. */
-function iconMochi(ctx: Ctx, size: number, outfit: Outfit) {
+function iconMochi(ctx: Ctx, size: number, outfit: Outfit, cartoon = false) {
   const R = 10;
-  const H = makeHead(R);
+  const H = makeHead(R, 0, 0, 0, 0, cartoon);
   const cx = size / 2;
   const cy = size / 2 + R * 0.62;
   const st: OutfitState = { presence: 1, morph: 0 };
@@ -1341,17 +1512,22 @@ function iconMochi(ctx: Ctx, size: number, outfit: Outfit) {
   ctx.translate(cx, cy);
   drawOutfitBehind(ctx, outfit, H, st);
   const body = bodyOutline(H.rx, H.ry);
-  const [top, bottom] = outfit === "pumpkin" ? PUMPKIN_BODY : ["rgb(237,237,239)", "rgb(196,197,202)"];
-  ctx.fillStyle = lin(ctx, H.rx * 0.7, -H.ry * 0.85, -H.rx * 0.8, H.ry * 0.9, [[0, top], [1, bottom]]);
-  ctx.fill(body);
-  ctx.fillStyle = rad(ctx, 0, 0, R * 0.15, R * 1.25, [[0, "rgba(0,0,0,0)"], [0.6, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0.2)"]]);
-  ctx.fill(body);
-  ctx.fillStyle = rad(ctx, H.rx * 0.34, -H.ry * 0.46, 0, R * 0.42, [[0, "rgba(255,255,255,0.55)"], [1, "rgba(255,255,255,0)"]]);
-  ctx.fill(body);
+  if (cartoon) {
+    ctx.fillStyle = outfit === "pumpkin" ? "#FF8C2B" : "#FFF8EB";
+    ctx.fill(body);
+  } else {
+    const [top, bottom] = outfit === "pumpkin" ? PUMPKIN_BODY : ["rgb(237,237,239)", "rgb(196,197,202)"];
+    ctx.fillStyle = lin(ctx, H.rx * 0.7, -H.ry * 0.85, -H.rx * 0.8, H.ry * 0.9, [[0, top], [1, bottom]]);
+    ctx.fill(body);
+    ctx.fillStyle = rad(ctx, 0, 0, R * 0.15, R * 1.25, [[0, "rgba(0,0,0,0)"], [0.6, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0.2)"]]);
+    ctx.fill(body);
+    ctx.fillStyle = rad(ctx, H.rx * 0.34, -H.ry * 0.46, 0, R * 0.42, [[0, "rgba(255,255,255,0.55)"], [1, "rgba(255,255,255,0)"]]);
+    ctx.fill(body);
+  }
   drawOutfitUnderEyes(ctx, outfit, H, st);
   ctx.save();
   ctx.clip(body);
-  ctx.fillStyle = INK;
+  ctx.fillStyle = cartoon ? COMIC_INK : INK;
   for (const e of eyeFrames(H)) {
     if (!e.visible) continue;
     ctx.save();
@@ -1360,9 +1536,17 @@ function iconMochi(ctx: Ctx, size: number, outfit: Outfit) {
     const hh = Math.max(e.h, e.w * 0.3);
     roundRect(ctx, -e.w / 2, -hh / 2, e.w, hh, Math.min(e.w / 2, hh / 2));
     ctx.fill();
+    if (cartoon) {
+      ctx.fillStyle = "#FFFFFF";
+      ctx.beginPath();
+      ctx.arc(-e.w * 0.16, -hh * 0.2, Math.max(0.7, e.w * 0.16), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = COMIC_INK;
+    }
     ctx.restore();
   }
   ctx.restore();
+  if (cartoon) strokeComic(ctx, H, body, 1.05);
   drawOutfitFront(ctx, outfit, H, st);
   ctx.restore();
 }
@@ -1371,14 +1555,14 @@ function iconMochi(ctx: Ctx, size: number, outfit: Outfit) {
  * One wardrobe button's picture — drawOutfitIcon on macOS. "auto" shows the
  * season's outfit with an AUTO tag, "none" a crossed-out circle.
  */
-export function drawWardrobeIcon(ctx: Ctx, size: number, selection: OutfitSelection, seasonal: Outfit, autoLabel: string) {
+export function drawWardrobeIcon(ctx: Ctx, size: number, selection: OutfitSelection, seasonal: Outfit, autoLabel: string, cartoon = false) {
   ctx.clearRect(0, 0, size, size);
   if (selection === "none") {
     const r = 6.5;
     ctx.save();
     ctx.translate(size / 2, size / 2);
-    ctx.strokeStyle = "#454850";
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = cartoon ? COMIC_INK : "#454850";
+    ctx.lineWidth = cartoon ? 1.8 : 1.4;
     ctx.lineCap = "round";
     ctx.beginPath();
     ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
@@ -1388,7 +1572,7 @@ export function drawWardrobeIcon(ctx: Ctx, size: number, selection: OutfitSelect
     ctx.restore();
     return;
   }
-  iconMochi(ctx, size, selection === "auto" ? seasonal : selection);
+  iconMochi(ctx, size, selection === "auto" ? seasonal : selection, cartoon);
   if (selection !== "auto") return;
   const R = 10;
   const by = size / 2 + R * 0.62 + R * 0.88 * 0.72;
@@ -1397,9 +1581,14 @@ export function drawWardrobeIcon(ctx: Ctx, size: number, selection: OutfitSelect
   ctx.save();
   ctx.translate(size / 2, by);
   roundRect(ctx, -bw / 2, -bh / 2, bw, bh, bh / 2);
-  ctx.fillStyle = "rgba(0,0,0,0.6)";
+  ctx.fillStyle = cartoon ? "#FFE066" : "rgba(0,0,0,0.6)";
   ctx.fill();
-  ctx.fillStyle = "#FFFFFF";
+  if (cartoon) {
+    ctx.strokeStyle = COMIC_INK;
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+  }
+  ctx.fillStyle = cartoon ? COMIC_INK : "#FFFFFF";
   // A longer translation of "AUTO" gets a smaller font rather than overflowing the badge.
   let fontPx = 4.2;
   ctx.font = `600 ${fontPx}px system-ui, "Segoe UI", ${SCRIPT_FONTS}, sans-serif`;

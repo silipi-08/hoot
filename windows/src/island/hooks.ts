@@ -453,6 +453,27 @@ function handleHook(island: Island, payload: HookPayload) {
   // Read after the card above is dropped: its pill may have handed the front
   // back to the pill you were on.
   const focused = State.focusId === agentId;
+  const isClaudeSession = !isExternalAgent || validAgent === "claude-desktop";
+  const isDesktopSession = validAgent === "claude-desktop";
+  const liveKey = sessionId || agentId;
+  const liveColor = () => State.tasks.find((x) => x.id === agentId)?.color ?? (isExternalAgent ? agentColor(validAgent!) : "#3B9EFF");
+  const recordLive = (status: "waiting" | "working" | "done" | "error", lastLine?: string | null, live = true, title?: string | null) => {
+    State.recordLiveSession({
+      key: liveKey,
+      sessionId: sessionId || null,
+      agentId,
+      title,
+      project: isExternalAgent ? agentName(validAgent!) : projectName,
+      cwd: cwd || null,
+      color: liveColor(),
+      status,
+      lastLine,
+      isClaude: isClaudeSession,
+      isDesktop: isDesktopSession,
+      sourceKind: isDesktopSession ? "claude-desktop" : isClaudeSession ? "claude" : validAgent === "antigravity" ? "antigravity-cli" : "other",
+      live,
+    });
+  };
 
   // Each Claude Code / Antigravity session teaches the launch card a project (Mac: SessionLauncher.remember).
   if ((name === "SessionStart" || name === "UserPromptSubmit") && (!payload.coucou_agent || payload.coucou_agent === "antigravity") && cwd) Launch.remember(cwd);
@@ -465,6 +486,7 @@ function handleHook(island: Island, payload: HookPayload) {
       if (validAgent === "hermes" && payload.platform && payload.platform !== "cli") {
         State.appendStep(agentId, payload.platform.charAt(0).toUpperCase() + payload.platform.slice(1));
       }
+      recordLive("working", payload.platform && payload.platform !== "cli" ? payload.platform : undefined, true);
       surface("overview", false);
       Sound.play("work");
       break;
@@ -477,6 +499,7 @@ function handleHook(island: Island, payload: HookPayload) {
       // The field is `prompt`; reading `message` meant this step was always blank.
       const asked = promptStep(payload.prompt ?? payload.message ?? "");
       if (asked) State.appendStep(agentId, asked);
+      recordLive("working", asked ?? undefined, true, asked ?? undefined);
       // A new turn: the finished card would show the prompt as if it were the answer.
       if (State.mode === "expanded" && State.view === "finished" && State.focusId === agentId) island.setView("overview");
       surface("overview", false);
@@ -488,15 +511,18 @@ function handleHook(island: Island, payload: HookPayload) {
       supersedeStop();
       clearFinalLine(agentId);
       const tool = payload.tool_name ?? "Tool";
+      const label = stepLabel(tool, payload.tool_input ?? {});
       const isQuestion = tool === "ask_question" || tool.endsWith(":ask_question");
       if (isQuestion) {
         State.updateTask(agentId, "question");
-        State.appendStep(agentId, stepLabel(tool, payload.tool_input ?? {}));
+        State.appendStep(agentId, label);
+        recordLive("waiting", label, true);
         Sound.play("question");
         surface("overview", true);
       } else {
         State.updateTask(agentId, "working");
-        State.appendStep(agentId, stepLabel(tool, payload.tool_input ?? {}));
+        State.appendStep(agentId, label);
+        recordLive("working", label, true);
         surface("overview", false);
       }
       break;
@@ -514,12 +540,14 @@ function handleHook(island: Island, payload: HookPayload) {
       }
       State.updateTask(agentId, "working");
       recordDiff(agentId, payload);
+      recordLive("working", undefined, true);
       break;
 
     case "PostToolUseFailure":
       supersedeStop();
       State.updateTask(agentId, "working");
       State.appendStep(agentId, t("⚠ failed"));
+      recordLive("working", t("⚠ failed"), true);
       break;
 
     case "Notification": {
@@ -528,11 +556,13 @@ function handleHook(island: Island, payload: HookPayload) {
       if (lower.includes("rate limit") || lower.includes("limite d")) {
         supersedeStop();
         State.updateTask(agentId, "ratelimit");
+        recordLive("error", message, true);
         Sound.play("rate");
       } else if (message.endsWith("?")) {
         supersedeStop();
         State.updateTask(agentId, "question");
         State.appendStep(agentId, message);
+        recordLive("waiting", message, true);
       }
       break;
     }
@@ -549,6 +579,7 @@ function handleHook(island: Island, payload: HookPayload) {
         const t = State.tasks.find((x) => x.id === agentId);
         if (t) t.finalLine = finalText;
       }
+      recordLive(finalText.endsWith("?") ? "waiting" : "done", finalText || undefined, finalText.endsWith("?"));
       Sound.play("finish");
       // A card waiting for an answer is never covered by another alert.
       if (showsAlert(agentId, focused)) surface("finished", true);
@@ -578,11 +609,13 @@ function handleHook(island: Island, payload: HookPayload) {
       supersedeStop();
       State.updateTask(agentId, "idle");
       State.setPillBadge(agentId, null);
+      recordLive("done", undefined, false);
       break;
 
     case "StopFailure":
       supersedeStop();
       State.updateTask(agentId, "error");
+      recordLive("error", payload.message || t("Session stopped on an error."), false);
       Sound.play("error");
       if (showsAlert(agentId, focused)) surface("error", true);
       else State.setPillBadge(agentId, "error");
@@ -593,6 +626,7 @@ function handleHook(island: Island, payload: HookPayload) {
       // pill recreated within 5.2 s would be removed by it.
       cancelStopTimer(agentId);
       State.clearSessionDiffs(agentId);
+      recordLive("done", undefined, false);
       if (isExternalAgent) {
         State.removeTask(agentId);
       } else {
@@ -658,6 +692,7 @@ function handleHook(island: Island, payload: HookPayload) {
         ...(questions ? { questions } : {}),
       };
 
+      recordLive("waiting", info.command, true);
       // Coucou answers within 108 s or not at all; after that the terminal has
       // taken over and the card would be lying.
       armRequestTimeout(island, requestId);

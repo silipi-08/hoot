@@ -357,6 +357,17 @@ pub fn find_on_path(stem: &str) -> Option<PathBuf> {
 /// The Claude desktop app on Linux: launched via its desktop entry
 /// (installed by Anthropic's official .deb package as claude-desktop.desktop),
 /// directly by executable, or via its registered claude:// scheme handler.
+pub fn open_antigravity_desktop() -> bool {
+    false
+}
+
+pub fn open_claude_uri(uri: &str) -> bool {
+    if !uri.starts_with("claude://") || uri.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    no_console(Command::new("xdg-open").arg(uri)).spawn().is_ok()
+}
+
 pub fn open_claude_desktop() -> bool {
     open_claude_with(
         || {
@@ -667,6 +678,8 @@ pub fn pin_to_monitor(win: &WebviewWindow, x: i32, y: i32) {
     let mon_ptr: *mut gtk::gdk::ffi::GdkMonitor = monitor.to_glib_none().0;
     unsafe { layer::gtk_layer_set_monitor(gtk_window_ptr(&gw), mon_ptr) };
 }
+
+pub fn ensure_topmost(_win: &WebviewWindow, _force: bool) {}
 
 /// Temporarily allow keyboard focus so a text field inside the island can be
 /// typed in.

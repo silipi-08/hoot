@@ -1,6 +1,7 @@
 // App state — mirror of AppState.swift (the parts the island needs).
 
 import type { BotEmoteName, BotStateName, IslandMode, IslandViewName } from "./layout";
+import type { CockpitFilter, CockpitLiveSession, CockpitStatus } from "./cockpit";
 import type { EyeShape } from "../mochi/engine";
 import {
   DEFAULT_MAIN_PILL, HOST_OS, availablePills, orderPills, pillDefinition, sanitizeDeclared,
@@ -109,6 +110,8 @@ export interface Settings {
   showClock: boolean;
   /** What the closed island shows at the top of the screen (see core/closed.ts). */
   closedIsland: string;
+  /** Smooth vertical transition between lyric lines in the closed island. */
+  closedLyricsAnimated: boolean;
   absenceInterval: number;
   /** Declared pills next to the main one (at most 4), in the order they were added. */
   activeIntegrations: string[];
@@ -161,8 +164,12 @@ export interface Settings {
   islandBackground: string;
   islandOpacity: number;
   islandAcrylic: boolean;
+  /** Local change: "classic" | "cartoon" theme (core/look.ts). */
+  islandTheme: string;
   /** Local change: hide the island over a full-screen app such as a game (src-tauri/src/fullscreen.rs). */
   hideOverFullscreen: boolean;
+  /** Local change: saved chats the chat's History list shows, 2–5 (read through core/layout.ts historyRows()). */
+  chatHistoryRows: number;
   /**
    * A colour of the user's own for a pill's Mochi, by pill ID ("#RRGGBB").
    * Empty means the catalog's colours; read it through core/pill-colors.ts.
@@ -200,6 +207,7 @@ export const DEFAULT_SETTINGS: Settings = {
   alertsFromAllPills: false,
   showClock: false,
   closedIsland: "mochi",
+  closedLyricsAnimated: true,
   absenceInterval: 180,
   activeIntegrations: [
     "integration_resend", "integration_n8n", "integration_vercel", "integration_github",
@@ -228,7 +236,9 @@ export const DEFAULT_SETTINGS: Settings = {
   islandBackground: "black",
   islandOpacity: 100,
   islandAcrylic: false,
+  islandTheme: "classic",
   hideOverFullscreen: true,
+  chatHistoryRows: 3,
   pillColors: {},
   language: "",
 };
@@ -246,6 +256,10 @@ class AppState {
 
   tasks: AgentTask[] = [];
   focusId: string | null = null;
+  /** Cockpit view: live hook-observed sessions (kept up to 48 h even after SessionEnd). */
+  liveSessions = new Map<string, CockpitLiveSession>();
+  cockpitSelectedKey: string | null = null;
+  cockpitFilter: CockpitFilter | null = null;
 
   stateOverride: BotStateName | null = null;
 
@@ -268,6 +282,14 @@ class AppState {
   noteMessage: string | null = null;
   searchResult: SearchResult | null = null;
   chatHistory: ChatMessage[] = [];
+  /**
+   * Local change: the chat's height for the rows set in Settings (views/chat.ts
+   * measures it; null until then). The History list gets exactly that; a
+   * conversation gets at least that, so answers have room to be read.
+   */
+  chatPanelHeight: number | null = null;
+  /** Local change: the chat's History list is open. */
+  chatHistoryOpen = false;
   pendingApproval: ApprovalInfo | null = null;
   /** Requests waiting in line when another card is already up (Mac ApprovalQueue). */
   approvalQueue: ApprovalInfo[] = [];
@@ -568,6 +590,47 @@ class AppState {
    * What the island opens on. A card waiting for an answer comes first, so
    * reopening a folded island shows it again (Mac #117, #290).
    */
+  recordLiveSession(input: {
+    key: string;
+    sessionId?: string | null;
+    agentId: string;
+    title?: string | null;
+    project: string;
+    cwd?: string | null;
+    color: string;
+    status: CockpitStatus;
+    lastLine?: string | null;
+    isClaude: boolean;
+    isDesktop: boolean;
+    sourceKind?: "claude" | "claude-desktop" | "antigravity" | "antigravity-cli" | "other";
+    live: boolean;
+  }) {
+    const now = Date.now();
+    const prev = this.liveSessions.get(input.key);
+    const title = input.title?.trim() || prev?.title || input.project || "Session";
+    const lastLine = input.lastLine?.trim() || prev?.lastLine || "";
+    this.liveSessions.set(input.key, {
+      key: input.key,
+      sessionId: input.sessionId ?? prev?.sessionId ?? null,
+      agentId: input.agentId,
+      title,
+      project: input.project || prev?.project || "",
+      cwd: input.cwd || prev?.cwd || null,
+      color: input.color,
+      status: input.status,
+      lastLine,
+      updatedAt: now,
+      isClaude: input.isClaude,
+      isDesktop: input.isDesktop,
+      sourceKind: input.sourceKind ?? prev?.sourceKind ?? (input.isDesktop ? "claude-desktop" : input.isClaude ? "claude" : "other"),
+      live: input.live,
+    });
+    const cutoff = now - 48 * 3_600_000;
+    for (const [k, v] of this.liveSessions) {
+      if (v.updatedAt < cutoff) this.liveSessions.delete(k);
+    }
+  }
+
   defaultView(): IslandViewName {
     if (this.pendingApproval) return this.pendingApproval.questions ? "question" : "approval";
     return this.tasks.length === 0 ? "empty" : "overview";

@@ -16,7 +16,7 @@ use crate::platform::{self, cursor_physical, left_button_down};
 
 /// Logical size of the full window — the largest island view, like the macOS panel.
 pub const PANEL_W: f64 = 720.0;
-pub const PANEL_H: f64 = 320.0;
+pub const PANEL_H: f64 = 460.0;
 /// Logical size of the invisible strip that wakes the island when it is hidden
 /// and the closed island is set to show nothing.
 pub const STRIP_W: f64 = 240.0;
@@ -469,6 +469,9 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
     // Moving across displays can rescale the window: re-assert the physical size.
     let _ = win.set_size(PhysicalSize::new(pw, ph));
     let _ = win.set_always_on_top(true);
+    if !crate::island_look::is_suspended() {
+        platform::ensure_topmost(&win, true);
+    }
 
     // On Windows, moving across displays or waking from the strip can clamp or lag
     // the resize. If the physical inner size differs from what was requested, retry once.
@@ -523,12 +526,19 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
             // second: on the closed island, it is told to wake up, whether or
             // not the webview delivers the pointer to such a small window.
             let mut was_inside_closed = true;
+            let mut parked_ticks: u32 = 0;
             loop {
                 if gate.wait_active_for(Duration::from_millis(250)) {
                     break;
                 }
                 if platform::CURSOR_POLL && gate.collapsed.load(Ordering::Relaxed) {
                     wake_if_hovered(&app, &gate, &mut was_inside_closed);
+                }
+                parked_ticks = parked_ticks.wrapping_add(1);
+                if parked_ticks % 8 == 0 && !crate::island_look::is_suspended() {
+                    if let Some(win) = window(&app) {
+                        platform::ensure_topmost(&win, false);
+                    }
                 }
             }
             let mut last = (f64::MIN, f64::MIN);
@@ -554,6 +564,13 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                         if !first {
                             crate::log::line("display layout changed — repositioning".to_string());
                             let _ = app.emit_to(WINDOW_LABEL, "screen-changed", ());
+                        }
+                    }
+                    if ticks % (screen_every.saturating_mul(4).max(1)) == 0
+                        && !crate::island_look::is_suspended()
+                    {
+                        if let Some(win) = window(&app) {
+                            platform::ensure_topmost(&win, false);
                         }
                     }
                 }
@@ -656,6 +673,9 @@ fn wake_if_hovered(app: &AppHandle, gate: &PollGate, was_inside: &mut bool) {
     if should_wake_closed(inside, was_inside) {
         gate.ignoring.store(false, Ordering::Relaxed);
         platform::set_click_through(&win, false);
+        if !crate::island_look::is_suspended() {
+            platform::ensure_topmost(&win, true);
+        }
         let _ = win.emit("closed-hover", ());
     }
 }

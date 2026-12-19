@@ -19,6 +19,7 @@ import { State, type ChatMessage } from "../core/state";
 import type { ViewHost } from "./views";
 import { N_, t, tl } from "../i18n/i18n";
 import { HOST_OS } from "../core/pills";
+import { HISTORY_ROW_GAP, HISTORY_ROW_H, PANEL_H, historyRows } from "../core/layout";
 import { MailChat, splitPlan } from "../core/mail";
 import { mailPlanCard } from "./mailplan";
 
@@ -277,11 +278,42 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     drawModelButton();
   });
   body.append(chipRow, log, picker.el, historyEl, modelRow, bar);
+  // Local change: measured again whenever the chat's size settles, since a
+  // measure taken while the island is still opening can be off.
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => {
+      if (State.view === "prompt" && State.mode === "expanded") measurePanel();
+    }).observe(body);
+  }
 
   function closeHistory() {
     body.classList.remove("history-open");
     historyBtn.classList.remove("on");
+    State.chatHistoryOpen = false;
     onHeightChange();
+  }
+
+  // Local change: the chat's height for the rows set in Settings. What sits
+  // around the History list never changes height (the island outside the chat,
+  // its padding, the model row and the input with their gaps, the list's
+  // frame), so it is measured from what is on screen, whatever the island's
+  // height at that moment, and the rows are added to it.
+  function measurePanel() {
+    const island = body.closest<HTMLElement>("#island");
+    if (!island || body.clientHeight <= 0 || bar.offsetHeight <= 0) return;
+    const px = (v: string) => parseFloat(v) || 0;
+    const b = getComputedStyle(body);
+    const f = getComputedStyle(historyEl);
+    const chrome = island.offsetHeight - body.clientHeight
+      + px(b.paddingTop) + px(b.paddingBottom)
+      + modelRow.offsetHeight + bar.offsetHeight + 2 * px(b.rowGap)
+      + px(f.paddingTop) + px(f.paddingBottom) + px(f.borderTopWidth) + px(f.borderBottomWidth);
+    const rows = historyRows(State.settings);
+    const height = Math.min(PANEL_H, Math.round(chrome + rows * HISTORY_ROW_H + (rows - 1) * HISTORY_ROW_GAP));
+    if (height !== State.chatPanelHeight) {
+      State.chatPanelHeight = height;
+      onHeightChange();
+    }
   }
 
   async function openHistory() {
@@ -290,6 +322,8 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     historyBtn.classList.add("on");
     clear(historyList);
     historyList.append(h("div", { class: "picker-status", text: tl("Loading…") }));
+    State.chatHistoryOpen = true;
+    measurePanel();
     onHeightChange();
     let sessions: Awaited<ReturnType<typeof Bridge.chatSessions>> = [];
     try {
@@ -460,6 +494,8 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
       if (State.view !== "prompt" && picker.isOpen) picker.close();
       if (State.view !== "prompt" && body.classList.contains("history-open")) closeHistory();
       drawModelButton();
+      // After layout: the chat may have only just been shown.
+      if (State.view === "prompt" && State.mode === "expanded") requestAnimationFrame(measurePanel);
 
       input.placeholder = t(State.chatHistory.length === 0 ? STRINGS.placeholderFirst : STRINGS.placeholderNext);
       newChatBtn.style.display = State.chatHistory.length === 0 ? "none" : "";

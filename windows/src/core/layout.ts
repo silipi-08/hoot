@@ -6,6 +6,7 @@ export type IslandMode = "hidden" | "compact" | "expanded";
 
 export type IslandViewName =
   | "overview"
+  | "cockpit"
   | "empty"
   | "approval"
   | "question"
@@ -54,10 +55,11 @@ export interface ViewLayout {
   agentMode: AgentLayoutMode;
 }
 
-// The window is a fixed 720×320 (largest view) like the macOS panel; the island is
+// The window is a fixed 720×380 (local change: room for a 5-row chat History) like the macOS panel; the island is
 // drawn inside it, glued to the top edge and horizontally centred.
 export const PANEL_W = 720;
-export const PANEL_H = 320;
+export const PANEL_H = 460;
+export const COCKPIT_H = 408;
 
 // No notch on a PC: these are the hidden/compact sizes from docs/SPEC.md.
 export const NOTCH_W = 184;
@@ -74,6 +76,7 @@ export const WAKE_STRIP_H = 6;
 
 export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
   overview: { height: 160, botX: 68, botY: null, botDiameter: 58, agentMode: "pills" },
+  cockpit: { height: 408, botX: 36, botY: 64, botDiameter: 24, agentMode: "none" },
   empty: { height: 160, botX: 70, botY: null, botDiameter: 62, agentMode: "none" },
   approval: { height: 160, botX: 62, botY: null, botDiameter: 56, agentMode: "column" },
   question: { height: 160, botX: 62, botY: null, botDiameter: 56, agentMode: "column" },
@@ -117,6 +120,18 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
 /** The question view with options to pick from: room for two rows of them. */
 export const QUESTION_PICKER_H = 200;
 
+/** Local change: the chat's History list shows 2–5 rows, 3 by default (Settings → General). */
+export const HISTORY_ROWS = [2, 3, 4, 5] as const;
+/** A History row is pinned to this height (style.css), plus the list's gap. */
+export const HISTORY_ROW_H = 34;
+export const HISTORY_ROW_GAP = 2;
+
+export function historyRows(prefs: { chatHistoryRows?: number }): number {
+  const v = prefs.chatHistoryRows;
+  if (typeof v !== "number" || !Number.isFinite(v)) return 3;
+  return Math.min(5, Math.max(2, Math.round(v)));
+}
+
 /** Chat view grows with the conversation — IslandContainer.chatPromptHeight. */
 export function chatPromptHeight(messageCount: number): number {
   return Math.min(300, 240 + messageCount * 40);
@@ -147,6 +162,8 @@ export interface BotPlacement {
   diameter: number;
   opacity: number;
 }
+
+export const COCKPIT_BOT: BotPlacement = { cx: 36, cy: 64, diameter: 24, opacity: 1 };
 
 /** IslandRootView.botPosition — cy is measured from the island's top edge. */
 export function botPosition(

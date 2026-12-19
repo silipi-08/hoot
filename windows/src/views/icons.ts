@@ -91,4 +91,8 @@ export const ICONS = {
   folder: "M3 6.6a2 2 0 0 1 2-2h4.3l2 2.2H19a2 2 0 0 1 2 2v8.6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6.6z",
   // chevron.down (stroked)
   chevronDown: "M5.5 9 12 15.5 18.5 9",
+  // paperplane (stroked)
+  paperPlane: "M21.2 3.4 2.8 10.7l7.3 3 3 7.3 8.1-17.6zM10.1 13.7 21.2 3.4",
+  // cockpitList (stroked): 3 stacked list lines with status dots
+  cockpitList: "M4.5 6.5h.5M8.5 6.5h11M4.5 12h.5M8.5 12h11M4.5 17.5h.5M8.5 17.5h11",
 } as const;

@@ -24,6 +24,8 @@ import { buildWardrobe } from "./wardrobe";
 import { buildUpdate } from "./update";
 import { buildWhatsNew } from "./whatsnew";
 import { buildLaunch } from "./launch";
+import { buildCockpit } from "./cockpit";
+import { islandTheme } from "../core/look";
 import { buildSpotifyCard, buildSpotifyPill, type SpotifyPillHost } from "./spotify";
 import { SPOTIFY_ID } from "../core/spotify";
 import { buildWhatsAppCard } from "./whatsapp";
@@ -54,6 +56,7 @@ export interface ViewActions {
   toggleSound(): void;
   setVolume(v: number): void;
   setAutoClose(seconds: number): void;
+  setTheme(theme: "classic" | "cartoon"): void;
   openSettingsWindow(): void;
   blip(): void;
   /** Wardrobe click: keeps the outfit ("auto" and "none" included). */
@@ -121,6 +124,11 @@ function stack(padLeft: number, padRight: number, ...children: Node[]): HTMLElem
 
 export function buildHeader(actions: ViewActions): ViewHost {
   const tabHome = h("button", { class: "tab", title: tl("Overview"), onclick: () => go("overview") }, svg(ICONS.house, 17));
+  const tabCockpit = h(
+    "button",
+    { class: "tab", title: tl("Cockpit list"), onclick: () => go("cockpit") },
+    svg(ICONS.cockpitList, 16, { stroke: 1.8 }),
+  );
   const tabChat = h("button", { class: "tab", title: tl("Ask"), onclick: () => go("prompt") }, svg(ICONS.bubbleRound, 19));
   const tabDrop = h("button", { class: "tab", title: tl("Drop"), onclick: () => go("upload") }, svg(ICONS.plus, 16));
   // A new Claude Code session, in a project, from here (Mac: the terminal tab).
@@ -156,7 +164,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
   const el = h(
     "div",
     { id: "header" },
-    h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabLaunch, tabLaunchAgy),
+    h("div", { class: "tabs" }, tabHome, tabCockpit, tabChat, tabDrop, tabLaunch, tabLaunchAgy),
     h("div", { class: "header-actions" }, planPills, gearBtn, soundBtn, closeBtn),
   );
   const headerActions = el.lastElementChild as HTMLElement;
@@ -166,6 +174,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
     sync() {
       const v = State.view;
       tabHome.classList.toggle("on", v === "overview" || v === "empty");
+      tabCockpit.classList.toggle("on", v === "cockpit");
       tabChat.classList.toggle("on", v === "prompt");
       tabDrop.classList.toggle("on", v === "upload");
       tabLaunch.classList.toggle("on", v === "launch");
@@ -805,13 +814,22 @@ function buildSettings(actions: ViewActions): ViewHost {
   const segButtons = [10, 15, 30].map((s) =>
     h("button", { onclick: () => actions.setAutoClose(s) }, `${s}s`),
   );
+  const themeClassicBtn = h("button", { text: tl("Classic"), onclick: () => actions.setTheme("classic") });
+  const themeCartoonBtn = h("button", { text: tl("Cartoon"), onclick: () => actions.setTheme("cartoon") });
   const claudeBadge = h("span", { class: "status-badge" });
   const apiBadge = h("span", { class: "status-badge" });
 
   const rows = h(
     "div",
     { class: "settings-rows" },
-    h("div", { class: "settings-row" }, soundSwitch, h("span", { text: tl("Sound") }), volume),
+    h(
+      "div",
+      { class: "settings-row" },
+      soundSwitch,
+      h("span", { text: tl("Sound") }),
+      volume,
+      h("div", { class: "seg" }, themeClassicBtn, themeCartoonBtn),
+    ),
     h(
       "div",
       { class: "settings-row" },
@@ -846,6 +864,9 @@ function buildSettings(actions: ViewActions): ViewHost {
       volume.style.opacity = s.soundEnabled ? "1" : "0.4";
       autoLabel.textContent = t("Auto-close · {seconds}s", { seconds: Math.round(s.autoCloseInterval) });
       segButtons.forEach((b, i) => b.classList.toggle("on", s.autoCloseInterval === [10, 15, 30][i]));
+      const isCartoon = islandTheme(s) === "cartoon";
+      themeClassicBtn.classList.toggle("on", !isCartoon);
+      themeCartoonBtn.classList.toggle("on", isCartoon);
       clear(claudeBadge);
       claudeBadge.append(
         dot(s.hooksInstalled ? "#22C55E" : "#F4505E", 6),
@@ -877,6 +898,7 @@ export function buildViews(
 ): Map<IslandViewName, ViewHost> {
   const map = new Map<IslandViewName, ViewHost>();
   map.set("overview", buildOverview(actions));
+  map.set("cockpit", buildCockpit(actions));
   map.set("empty", buildEmpty(actions));
   map.set("approval", buildApproval(actions));
   map.set("question", buildQuestion(actions));

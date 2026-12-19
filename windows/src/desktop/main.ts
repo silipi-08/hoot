@@ -104,6 +104,7 @@ class DesktopMochi {
   private onSnapshot(s: DesktopSnapshot) {
     this.snap = s;
     this.informed = true;
+    this.engine.cartoon = s.cartoon === true;
     Sound.setEnabled(s.soundEnabled);
     Sound.setVolume(s.soundVolume);
     if (agentActive(s.state)) this.lastAgentActive = performance.now();

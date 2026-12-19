@@ -4,7 +4,8 @@
 import { Tracked, Spring, clamp } from "../core/anim";
 import { Bridge, IS_TAURI, onDragDrop, type DragDropPayload } from "../core/bridge";
 import {
-  CLOSED_BOT_D, CLOSED_H, closedContent, closedIsland, closedWidth, type ClosedContent,
+  CLOSED_BOT_D, CLOSED_H, CLOSED_LYRICS_W, activeLyricLine, closedContent, closedHeight,
+  closedIsland, closedWidth, type ClosedContent, type LyricLine,
 } from "../core/closed";
 import {
   EXPANDED_CORNER, EXPANDED_W, NOTCH_W, PANEL_H, PANEL_W,
@@ -15,7 +16,7 @@ import {
 } from "../core/layout";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
-import { SPOTIFY_ID, Spotify, islandDances } from "../core/spotify";
+import { SPOTIFY_ID, Spotify, islandDances, spotifyPosition } from "../core/spotify";
 import { BotEngine, hexToRGB } from "../mochi/engine";
 import { Greeting } from "../mochi/greeting";
 import { createMiniBot, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../mochi/minibots";
@@ -81,10 +82,16 @@ export class Island {
   /** The closed island's one line (core/closed.ts), and what it last showed. */
   private closedEl!: HTMLElement;
   private closedDot!: HTMLElement;
+  private closedSlot!: HTMLElement;
+  private closedTextPrev!: HTMLElement;
   private closedText!: HTMLElement;
   private closedKey = "";
-  /** Width of the closed island for what it shows now. */
+  /** Size of the closed island for what it shows now. */
   private closedW = 120;
+  private closedH = CLOSED_H;
+  private lyricsTrackId: string | null = null;
+  private lyricsLines: LyricLine[] = [];
+  private lyricsTimer: number | null = null;
   /** Mochi's little life in the closed island: where he looks, and until when
    *  the loop runs for what he is doing (a blink, a glance). */
   private closedLook = { x: 0, y: 0 };
@@ -296,6 +303,12 @@ export class Island {
         void Bridge.saveSettings(State.settings);
         State.notify();
       },
+      setTheme: (theme) => {
+        State.settings.islandTheme = theme;
+        this.applyLook();
+        void Bridge.saveSettings(State.settings);
+        State.notify();
+      },
       openSettingsWindow: () => void Bridge.openSettingsWindow(),
       blip: () => Sound.play("blip"),
       chooseOutfit: (selection) => {
@@ -338,8 +351,14 @@ export class Island {
 
     this.wakeStrip = h("div", { id: "wake-strip" });
     this.closedDot = h("span", { class: "dot" });
+    this.closedTextPrev = h("span", { class: "text-prev" });
     this.closedText = h("span", { class: "text" });
-    this.closedEl = h("div", { id: "island-closed" }, this.closedDot, this.closedText);
+    this.closedSlot = h("span", { class: "closed-slot" }, this.closedTextPrev, this.closedText);
+    this.closedEl = h("div", { id: "island-closed" }, this.closedDot, this.closedSlot);
+    this.closedText.addEventListener("animationend", () => {
+      this.closedEl.classList.remove("lyric-anim");
+      this.closedTextPrev.textContent = "";
+    });
     this.botGlow = h("div", { id: "bot-glow" });
     this.botCanvas = h("canvas", { id: "bot-canvas" });
     this.greetingCanvas = h("canvas", { id: "greeting-canvas" });
@@ -514,7 +533,10 @@ export class Island {
     }
     // Folding all the way: the closed island's width for what it will show.
     if (mode === "hidden") this.updateClosed();
-    else this.closedEl.classList.remove("on");
+    else {
+      this.closedEl.classList.remove("on", "lyric-anim");
+      this.closedTextPrev.textContent = "";
+    }
     this.scheduleClosedLife();
     this.updateWindowCollapsed();
     this.animateGeometry(modeOrder(mode) < modeOrder(prev));
@@ -915,14 +937,19 @@ export class Island {
     return closedIsland(State.settings.closedIsland) !== "hidden";
   }
 
+  private get cockpitActive(): boolean {
+    return State.mode === "expanded" && State.view === "cockpit";
+  }
+
   private targetSize(): { w: number; h: number; r: number } {
     if (State.mode === "hidden" && this.closedShows) {
-      return { w: this.closedW, h: CLOSED_H, r: 10 };
+      return { w: this.closedW, h: this.closedH, r: this.closedH > CLOSED_H ? 12 : 10 };
     }
     let { w, h } = islandSize(State.mode, State.view, State.chatHistory.length);
     if (State.mode === "expanded" && State.view === "question" && State.pendingApproval?.questions) {
       h = QUESTION_PICKER_H;
     }
+    if (State.mode === "expanded" && State.view === "prompt") h = this.chatHeight;
     const r = State.mode === "expanded" ? EXPANDED_CORNER : ROUNDED_CORNER;
     return { w, h, r };
   }
@@ -947,6 +974,7 @@ export class Island {
     const r = this.radius.value;
     this.islandEl.style.width = `${w}px`;
     this.islandEl.style.height = `${hh}px`;
+    this.islandEl.toggleAttribute("data-retracted", hh <= 2);
     this.islandEl.style.borderRadius = `0 0 ${r}px ${r}px`;
     this.islandEl.style.transform = `translateX(-50%)`;
     // These follow the island as it resizes, so they belong here rather than in
@@ -1035,11 +1063,40 @@ export class Island {
 
   /** Tells Rust the folded window's size: the closed island's, or none (the strip). */
   private sendCollapsedSize(force = false) {
-    const size = this.closedShows ? { w: this.closedW, h: CLOSED_H } : { w: 0, h: 0 };
+    const size = this.closedShows ? { w: this.closedW, h: this.closedH } : { w: 0, h: 0 };
     if (!force && size.w === this.collapsedTo.w && size.h === this.collapsedTo.h) return;
     this.collapsedTo = size;
     if (size.w > 0) void Bridge.setCollapsed(true, size.w, size.h);
     else void Bridge.setCollapsed(true);
+  }
+
+  private syncLyricsLoop() {
+    const track = Spotify.state.track;
+    const active =
+      closedIsland(State.settings.closedIsland) === "lyrics" &&
+      State.spotifyPlaying &&
+      track != null &&
+      (State.mode === "hidden" || this.collapsed);
+    if (!active) {
+      if (this.lyricsTimer != null) {
+        window.clearInterval(this.lyricsTimer);
+        this.lyricsTimer = null;
+      }
+      return;
+    }
+    if (track.id !== this.lyricsTrackId) {
+      this.lyricsTrackId = track.id;
+      this.lyricsLines = [];
+      const wantedId = track.id;
+      void Bridge.spotifyLyrics(track.title, track.artist, track.album, track.duration).then((lines) => {
+        if (this.lyricsTrackId !== wantedId) return;
+        this.lyricsLines = lines ?? [];
+        this.updateClosed();
+      });
+    }
+    if (this.lyricsTimer == null) {
+      this.lyricsTimer = window.setInterval(() => this.updateClosed(), 250);
+    }
   }
 
   /**
@@ -1048,32 +1105,72 @@ export class Island {
    * resizes the window to it.
    */
   private updateClosed() {
+    this.syncLyricsLoop();
     const style = closedIsland(State.settings.closedIsland);
     const track = Spotify.state.track;
+    const playing = State.spotifyPlaying && track != null;
+    const lyricLine =
+      style === "lyrics" && playing
+        ? activeLyricLine(this.lyricsLines, spotifyPosition(Spotify.state, Date.now()))
+        : null;
     const content: ClosedContent | null = State.mode === "hidden" || this.collapsed
       ? closedContent(style, {
         now: new Date(),
         locale: language(),
         planUsage: State.planUsage,
-        music: State.spotifyPlaying && track ? { title: track.title, artist: track.artist } : null,
+        music: playing ? { title: track.title, artist: track.artist } : null,
+        lyricLine,
       })
       : null;
     const key = content ? `${style}|${content.text}|${content.dot ?? ""}|${content.note}` : style;
+    const prevShown = this.closedEl.classList.contains("on");
+    const prevText = this.closedText.textContent ?? "";
     const shown = State.mode === "hidden" && this.closedShows;
-    this.closedEl.classList.toggle("on", shown && content != null);
+    const visible = shown && content != null;
+    this.closedEl.classList.toggle("on", visible);
+    if (!visible) {
+      this.closedEl.classList.remove("lyric-anim");
+      this.closedTextPrev.textContent = "";
+    }
     if (key === this.closedKey) return;
     this.closedKey = key;
-    this.closedText.textContent = content?.text ?? "";
+    const isLyrics = style === "lyrics" && playing;
+    const nextText = content?.text ?? "";
+    const shouldAnimate =
+      isLyrics &&
+      State.settings.closedLyricsAnimated !== false &&
+      visible &&
+      prevShown &&
+      prevText.length > 0 &&
+      nextText.length > 0 &&
+      prevText !== nextText;
+    this.closedEl.classList.toggle("lyrics", isLyrics);
+    if (shouldAnimate) {
+      this.closedTextPrev.textContent = prevText;
+      this.closedText.textContent = nextText;
+      this.closedEl.classList.remove("lyric-anim");
+      void this.closedSlot.offsetWidth;
+      this.closedEl.classList.add("lyric-anim");
+    } else {
+      this.closedEl.classList.remove("lyric-anim");
+      this.closedTextPrev.textContent = "";
+      this.closedText.textContent = nextText;
+    }
     this.closedEl.classList.toggle("note", content?.note === true);
     this.closedDot.style.display = content?.dot ? "" : "none";
     if (content?.dot) this.closedDot.style.background = content.dot;
     // Measured as drawn: the font and the language decide the width.
     const extras = (content?.dot ? 12 : 0) + (content?.note ? 16 : 0);
-    const w = closedWidth(content ? this.closedText.scrollWidth : 0, extras);
-    if (w !== this.closedW) {
+    const w =
+      isLyrics
+        ? CLOSED_LYRICS_W
+        : closedWidth(content ? this.closedText.scrollWidth : 0, extras);
+    const h = closedHeight(style, playing);
+    if (w !== this.closedW || h !== this.closedH) {
       this.closedW = w;
+      this.closedH = h;
       if (State.mode === "hidden") {
-        this.animateGeometry(w < this.width.value);
+        this.animateGeometry(w < this.width.value || h < this.height.value);
         if (this.collapsed) this.sendCollapsedSize();
       }
     }
@@ -1450,7 +1547,7 @@ export class Island {
     const visible = p.opacity > 0 && !greetingActive && !this.uploadActive && !away;
     this.botCanvas.style.opacity = visible ? "1" : "0";
 
-    if (State.mode === "expanded" && State.view !== "uploading" && !greetingActive && !this.uploadActive && !away) {
+    if (State.mode === "expanded" && !this.cockpitActive && State.view !== "uploading" && !greetingActive && !this.uploadActive && !away) {
       const d = p.diameter;
       const color = botGlowColor(State.effectiveState);
       this.botGlow.style.display = "block";
@@ -1693,7 +1790,12 @@ export class Island {
   private applyLook() {
     const look = islandLook(State.settings, this.accent);
     this.islandEl.style.background = look.background;
+    this.islandEl.dataset.theme = look.theme;
+    if (look.cartoonTone) this.islandEl.dataset.cartoonTone = look.cartoonTone;
+    else delete this.islandEl.dataset.cartoonTone;
     this.islandEl.toggleAttribute("data-light", look.light);
+    this.engine.cartoon = look.theme === "cartoon";
+    this.dirty = true;
     for (const name of ["--card", "--card-flat", "--tab-on"] as const) {
       if (look.surfaces) this.islandEl.style.setProperty(name, look.surfaces[name]);
       else this.islandEl.style.removeProperty(name);
@@ -1703,7 +1805,7 @@ export class Island {
       this.appliedLook = key;
       void Bridge.setIslandAcrylic(look.acrylic, look.tint);
     }
-    const follow = State.settings.islandBackground === "accent";
+    const follow = State.settings.islandBackground === "accent" || look.theme === "cartoon";
     if (follow && this.accentTimer == null) {
       const ask = () =>
         void Bridge.systemAccent().then((c) => {
@@ -1727,6 +1829,8 @@ export class Island {
     if (State.mode === "hidden") {
       this.animateGeometry(true);
       if (this.collapsed) this.sendCollapsedSize();
+    } else if (State.mode === "expanded") {
+      this.animateGeometry(false);
     }
     this.scheduleClosedLife();
     Sound.setEnabled(State.settings.soundEnabled);
@@ -1743,6 +1847,12 @@ export class Island {
   }
 
   get chatHeight() {
-    return chatPromptHeight(State.chatHistory.length);
+    const h = chatPromptHeight(State.chatHistory.length);
+    // Local change: the size set in Settings (rows) is the History list's
+    // height and the least a conversation gets (views/chat.ts measures it).
+    const panel = State.chatPanelHeight;
+    if (panel == null) return h;
+    if (State.chatHistoryOpen) return panel;
+    return State.chatHistory.length > 0 ? Math.max(h, panel) : h;
   }
 }

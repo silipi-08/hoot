@@ -21,6 +21,8 @@ export interface DesktopSnapshot {
   paused: boolean;
   /** Music plays: he dances (the compact island's rules, core/spotify.ts). */
   dancing: boolean;
+  /** Island's Cartoon theme active: renders Hoot and outfits in comic cel style. */
+  cartoon?: boolean;
 }
 
 /** Events between the two windows. Rust adds `desktop-mochi-dropped`. */

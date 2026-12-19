@@ -4,14 +4,21 @@
 // drawn straight on it turn dark, so they stay readable whatever the colour.
 
 export const ISLAND_OPACITIES = [0, 33, 66, 100] as const;
+export type IslandTheme = "classic" | "cartoon";
+export type CartoonTone = "light" | "dark";
+export const CARTOON_DARK_LUMA = 0.45;
 
 export interface IslandLookPrefs {
   islandBackground?: string;
   islandOpacity?: number;
   islandAcrylic?: boolean;
+  islandTheme?: string;
 }
 
 export interface IslandLook {
+  theme: IslandTheme;
+  /** In cartoon mode: ivory day ("light") or anthracite night ("dark") when Windows accent is bright. */
+  cartoonTone: CartoonTone | null;
   /** CSS background of the island. */
   background: string;
   /** Text and icons on it should be dark. */
@@ -25,6 +32,10 @@ export interface IslandLook {
    * apart from it, white text still readable. Null keeps the stock greys.
    */
   surfaces: Record<"--card" | "--card-flat" | "--tab-on", string> | null;
+}
+
+export function islandTheme(prefs: Pick<IslandLookPrefs, "islandTheme">): IslandTheme {
+  return prefs.islandTheme === "cartoon" ? "cartoon" : "classic";
 }
 
 /** `rgb` darkened to `keep` of its brightness (0…1). */
@@ -62,18 +73,33 @@ export function islandOpacity(prefs: IslandLookPrefs): number {
  * the text to sit on it (from 66 %); below that what shows is mostly the desktop.
  */
 export function islandLook(prefs: IslandLookPrefs, accent: string | null): IslandLook {
+  const accentRgb = parseHex(accent);
+  if (islandTheme(prefs) === "cartoon") {
+    const dark = accentRgb != null && luminance(accentRgb) >= CARTOON_DARK_LUMA;
+    const background = dark ? "#23252D" : "#FFFDF2";
+    return {
+      theme: "cartoon",
+      cartoonTone: dark ? "dark" : "light",
+      background,
+      light: !dark,
+      acrylic: false,
+      tint: background,
+      surfaces: null,
+    };
+  }
   const useAccent = prefs.islandBackground === "accent";
-  const accentRgb = useAccent ? parseHex(accent) : null;
-  const rgb = accentRgb ?? [0, 0, 0];
+  const rgb = (useAccent ? accentRgb : null) ?? [0, 0, 0];
   const alpha = islandOpacity(prefs) / 100;
   const tint = `#${rgb.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
   return {
+    theme: "classic",
+    cartoonTone: null,
     background: `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`,
     light: alpha >= 0.66 && luminance(rgb) > 0.4,
     acrylic: prefs.islandAcrylic === true,
     tint,
     // Even white comes out a dark grey at these shades.
-    surfaces: accentRgb
+    surfaces: useAccent && accentRgb
       ? { "--card": shade(accentRgb, 0.2), "--card-flat": shade(accentRgb, 0.14), "--tab-on": shade(accentRgb, 0.32) }
       : null,
   };

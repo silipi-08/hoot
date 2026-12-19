@@ -83,6 +83,11 @@ pub fn clean_prompt(prompt: &str) -> String {
     prompt.split(['\r', '\n']).map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
+/// Session ID safe to pass to CLI `--resume`: UUIDs or bridge/session tokens.
+pub fn valid_session_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 128 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// A folder a session may start in: an existing folder given by its full path.
 pub fn valid_folder(folder: &str) -> bool {
     let p = Path::new(folder);
@@ -243,6 +248,37 @@ pub fn agy_powershell_script(exe: Option<&str>, prompt_file: Option<&str>) -> St
             )
         }
     }
+}
+
+/// PowerShell command that resumes a saved Claude Code session by ID.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn claude_resume_powershell_script(session_id: &str) -> String {
+    format!(
+        "& (Get-Command claude -CommandType Application -TotalCount 1) --resume {}",
+        ps_quote(session_id)
+    )
+}
+
+/// PowerShell command that resumes an Antigravity CLI session by ID.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn agy_resume_powershell_script(exe: Option<&str>, session_id: &str) -> String {
+    let agy = match exe {
+        Some(p) => format!("& {}", ps_quote(p)),
+        None => "& (Get-Command agy -CommandType Application -TotalCount 1)".to_string(),
+    };
+    format!("{agy} --resume {}", ps_quote(session_id))
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+pub fn claude_resume_shell_command(shell: &str, session_id: &str) -> Vec<String> {
+    let run = format!("claude --resume {}", sh_quote(session_id));
+    vec![shell.to_string(), "-lic".to_string(), format!("{run}; exec {} -l", sh_quote(shell))]
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+pub fn agy_resume_shell_command(shell: &str, session_id: &str) -> Vec<String> {
+    let run = format!("agy --resume {}", sh_quote(session_id));
+    vec![shell.to_string(), "-lic".to_string(), format!("{run}; exec {} -l", sh_quote(shell))]
 }
 
 /// wt.exe splits its command line into several commands at each `;`: in the
@@ -434,6 +470,65 @@ fn launch_agy_here(folder: &str, prompt: &str) -> Result<String, String> {
     launch_windows_with(prompt, |wt, shell, file| {
         agy_windows_spawn(wt, shell, folder, exe.as_deref(), file)
     })
+}
+
+fn resume_dir(folder: Option<&str>) -> String {
+    folder
+        .filter(|f| valid_folder(f))
+        .map(str::to_string)
+        .unwrap_or_else(|| platform::home_dir().to_string_lossy().into_owned())
+}
+
+/// Opens the user's terminal directly into `claude --resume <session_id>`.
+pub fn resume_claude_in_terminal(session_id: &str, folder: Option<&str>) -> bool {
+    if !valid_session_id(session_id) {
+        return false;
+    }
+    let dir = resume_dir(folder);
+    #[cfg(windows)]
+    let res = launch_windows_with("", |wt, shell, _| {
+        windows_spawn_script(wt, shell, &dir, claude_resume_powershell_script(session_id))
+    });
+    #[cfg(target_os = "linux")]
+    let res = launch_linux_with(|terminal, shell| Spawn {
+        program: terminal.to_string(),
+        args: linux_terminal_args(terminal, &dir, &claude_resume_shell_command(shell, session_id)),
+        env: Vec::new(),
+        dir: dir.clone(),
+    });
+    if let Err(err) = &res {
+        crate::log::line(format!("launch: couldn't resume Claude session {session_id}: {err}"));
+    }
+    res.is_ok()
+}
+
+/// Opens the user's terminal directly into `agy --resume <session_id>`.
+pub fn resume_agy_in_terminal(session_id: &str, folder: Option<&str>) -> bool {
+    if !valid_session_id(session_id) {
+        return false;
+    }
+    let dir = resume_dir(folder);
+    #[cfg(windows)]
+    let res = {
+        let exe = platform::cli_candidates("agy")
+            .into_iter()
+            .next()
+            .map(|p| p.to_string_lossy().to_string());
+        launch_windows_with("", |wt, shell, _| {
+            windows_spawn_script(wt, shell, &dir, agy_resume_powershell_script(exe.as_deref(), session_id))
+        })
+    };
+    #[cfg(target_os = "linux")]
+    let res = launch_linux_with(|terminal, shell| Spawn {
+        program: terminal.to_string(),
+        args: linux_terminal_args(terminal, &dir, &agy_resume_shell_command(shell, session_id)),
+        env: Vec::new(),
+        dir: dir.clone(),
+    });
+    if let Err(err) = &res {
+        crate::log::line(format!("launch: couldn't resume Antigravity session {session_id}: {err}"));
+    }
+    res.is_ok()
 }
 
 /// Opens the user's terminal in `folder` with Claude Code and the prompt.
@@ -771,5 +866,22 @@ mod tests {
         let ps = agy_windows_spawn(None, "powershell.exe", r"C:\code", None, None);
         assert_eq!(ps.program, "powershell.exe");
         assert_eq!(ps.args[3], agy_powershell_script(None, None));
+    }
+
+    #[test]
+    fn resume_scripts_and_session_ids_validate_cleanly() {
+        assert!(valid_session_id("00ad07e8-6874-4d32-bb6e-f1c2d24c76e1"));
+        assert!(!valid_session_id(""));
+        assert!(!valid_session_id("id with spaces"));
+        assert!(!valid_session_id("a;whoami"));
+
+        assert_eq!(
+            claude_resume_powershell_script("abc-123"),
+            "& (Get-Command claude -CommandType Application -TotalCount 1) --resume 'abc-123'"
+        );
+        assert_eq!(
+            agy_resume_powershell_script(Some(r"C:\bin\agy.exe"), "conv-42"),
+            "& 'C:\\bin\\agy.exe' --resume 'conv-42'"
+        );
     }
 }

@@ -1349,10 +1349,41 @@ mod linux {
 // volume isn't part of it; it is Spotify's own volume in the Windows mixer
 // (Core Audio), read whenever the rest is.
 
-/// The media session ids Spotify registers: "Spotify.exe" (the installer from
-/// spotify.com) or "SpotifyAB.SpotifyMusic_…!Spotify" (the Microsoft Store).
+/// The media session ids Spotify/Spotifast register: "Spotify.exe",
+/// "SpotifyAB.SpotifyMusic_…!Spotify", or "spotifast.exe".
 pub fn is_spotify_app(app_id: &str) -> bool {
-    app_id.to_ascii_lowercase().contains("spotify")
+    let low = app_id.to_ascii_lowercase();
+    low.contains("spotify") || low.contains("spotifast")
+}
+
+/// Windows process executable names whose mixer volume belongs to the Spotify card.
+pub fn is_spotify_process_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("spotify.exe")
+        || name.eq_ignore_ascii_case("spotifast.exe")
+        || name.eq_ignore_ascii_case("soloist.exe")
+}
+
+/// Locates Spotifast (`spotifast.exe`) on Windows if installed.
+#[cfg(windows)]
+pub fn spotifast_exe() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("SPOTIFAST_EXE").map(std::path::PathBuf::from) {
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let mut candidates = vec![std::path::PathBuf::from(r"D:\Uygulamalar\Spotifast\spotifast.exe")];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) {
+        candidates.push(local.join(r"Programs\Spotifast\spotifast.exe"));
+    }
+    if let Some(pf) = std::env::var_os("ProgramFiles").map(std::path::PathBuf::from) {
+        candidates.push(pf.join(r"Spotifast\spotifast.exe"));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+#[cfg(not(windows))]
+pub fn spotifast_exe() -> Option<std::path::PathBuf> {
+    None
 }
 
 /// Windows durations and timeline positions: 100 ns ticks → seconds.
@@ -1597,9 +1628,30 @@ mod win {
 
     fn find_session(manager: &Manager) -> Option<Session> {
         let sessions = manager.GetSessions().ok()?;
-        (0..sessions.Size().ok()?)
+        let mut candidates: Vec<(String, Session)> = (0..sessions.Size().ok()?)
             .filter_map(|i| sessions.GetAt(i).ok())
-            .find(|s| s.SourceAppUserModelId().is_ok_and(|id| is_spotify_app(&id.to_string_lossy())))
+            .filter_map(|s| {
+                let id = s.SourceAppUserModelId().ok()?.to_string_lossy();
+                is_spotify_app(&id).then_some((id, s))
+            })
+            .collect();
+        if candidates.len() <= 1 {
+            return candidates.pop().map(|(_, s)| s);
+        }
+        let is_playing = |s: &Session| {
+            s.GetPlaybackInfo()
+                .and_then(|info| info.PlaybackStatus())
+                .is_ok_and(|st| st == Status::Playing)
+        };
+        if let Some(idx) = candidates
+            .iter()
+            .position(|(id, s)| is_playing(s) && id.to_ascii_lowercase().contains("spotifast"))
+            .or_else(|| candidates.iter().position(|(_, s)| is_playing(s)))
+            .or_else(|| candidates.iter().position(|(id, _)| id.to_ascii_lowercase().contains("spotifast")))
+        {
+            return Some(candidates.swap_remove(idx).1);
+        }
+        Some(candidates.swap_remove(0).1)
     }
 
     // ── Reading ───────────────────────────────────────────────────────────────
@@ -1757,7 +1809,7 @@ mod win {
                 return false;
             }
             let path = String::from_utf16_lossy(&buf[..len as usize]);
-            path.rsplit(['\\', '/']).next().is_some_and(|name| name.eq_ignore_ascii_case("spotify.exe"))
+            path.rsplit(['\\', '/']).next().is_some_and(is_spotify_process_name)
         }
     }
 
@@ -1861,19 +1913,46 @@ mod win {
 
     // ── Launching ─────────────────────────────────────────────────────────────
 
-    /// The installer's copy, or the Microsoft Store's (its app alias).
+    /// The installer's copy, the Microsoft Store's (its app alias), or Spotifast.
     pub fn installed() -> bool {
         let under = |var: &str, rest: &str| std::env::var_os(var).map(|base| PathBuf::from(base).join(rest));
         let desktop = under("APPDATA", r"Spotify\Spotify.exe").is_some_and(|p| p.is_file());
         // An app execution alias is a reparse point that is_file() can't open.
         let store = under("LOCALAPPDATA", r"Microsoft\WindowsApps\Spotify.exe")
             .is_some_and(|p| std::fs::symlink_metadata(p).is_ok());
-        desktop || store
+        desktop || store || spotifast_exe().is_some()
     }
 
-    /// Spotify's URI scheme brings it forward, or starts it. Without Spotify,
-    /// its download page.
+    fn active_session_app_id() -> Option<String> {
+        com();
+        let manager = Manager::RequestAsync().and_then(|op| op.get()).ok()?;
+        let session = find_session(&manager)?;
+        session.SourceAppUserModelId().ok().map(|id| id.to_string_lossy())
+    }
+
+    fn launch_detached(exe: &std::path::Path) -> bool {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        std::process::Command::new(exe)
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+            .spawn()
+            .is_ok()
+    }
+
+    /// Brings Spotifast or Spotify forward (or starts it); falls back to download URL.
     pub fn open() -> bool {
+        let active_id = active_session_app_id();
+        let active_is_spotifast = active_id
+            .as_deref()
+            .is_some_and(|id| id.to_ascii_lowercase().contains("spotifast"));
+        if active_is_spotifast || (active_id.is_none() && spotifast_exe().is_some()) {
+            if let Some(exe) = spotifast_exe() {
+                if launch_detached(&exe) {
+                    return true;
+                }
+            }
+        }
         let running = SHARED.lock().unwrap().state.running;
         if running || installed() {
             crate::platform::open_url("spotify:");
@@ -2073,8 +2152,16 @@ mod tests {
     fn windows_media_sessions_of_spotify_are_recognised() {
         assert!(is_spotify_app("Spotify.exe"));
         assert!(is_spotify_app("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"));
+        assert!(is_spotify_app("spotifast.exe"));
+        assert!(is_spotify_app("Spotifast.exe"));
+        assert!(is_spotify_app("rocks.spotifast.Spotifast"));
         assert!(!is_spotify_app("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"));
         assert!(!is_spotify_app("chrome.exe"));
+
+        assert!(is_spotify_process_name("Spotify.exe"));
+        assert!(is_spotify_process_name("spotifast.exe"));
+        assert!(is_spotify_process_name("SOLOIST.EXE"));
+        assert!(!is_spotify_process_name("chrome.exe"));
     }
 
     #[test]

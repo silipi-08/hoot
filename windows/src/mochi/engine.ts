@@ -71,6 +71,9 @@ const BASE_TOP: RGB = [0.929, 0.929, 0.937]; // #EDEDEF
 const BASE_BOTTOM: RGB = [0.769, 0.773, 0.792]; // #C4C5CA
 const INK = "rgb(26,20,18)"; // #1A1412
 const MINI_INK = "rgb(16,19,26)"; // #10131A
+const CARTOON_INK = "#1E1B2E";
+const CARTOON_BODY_BASE: RGB = [1, 0.973, 0.922]; // #FFF8EB
+const CARTOON_PUMPKIN: RGB = [1, 0.549, 0.169]; // #FF8C2B
 
 const C = {
   idle: [0.902, 0.914, 0.933] as RGB,
@@ -133,6 +136,15 @@ const rgba = (c: RGB, a = 1) =>
 const mix3 = (a: RGB, b: RGB, t: number): RGB => [
   lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t),
 ];
+
+function comicBoost(c: RGB): RGB {
+  const luma = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+  return [
+    Math.min(1, Math.max(0, luma + (c[0] - luma) * 1.18)),
+    Math.min(1, Math.max(0, luma + (c[1] - luma) * 1.18)),
+    Math.min(1, Math.max(0, luma + (c[2] - luma) * 1.18)),
+  ];
+}
 
 function roundRectPath(x: CanvasRenderingContext2D, X: number, Y: number, W: number, H: number, R: number) {
   const r = Math.max(0, Math.min(R, W / 2, H / 2));
@@ -198,6 +210,8 @@ export class BotEngine {
   isMini = false;
   /** Local change: drawn as Hoot the owl under any outfit, every pill's in its own colour. */
   baseOwl = true;
+  /** Local change: cel-shaded comic outline style when islandTheme === "cartoon". */
+  cartoon = false;
   /** Solid body colour for mini bots / integration pills (null = Mochi gradient). */
   bodyColor: RGB | null = null;
   /**
@@ -823,7 +837,7 @@ export class BotEngine {
     // Hoot is an owl under it (baseOwl), until he turns into the mailbox.
     const dressed = this.outfit !== "none";
     const owl = this.baseOwl && this.morph < 0.3;
-    const head = dressed || owl ? makeHead(R, this.yaw, this.pitch, this.physDx, this.physDy) : null;
+    const head = dressed || owl ? makeHead(R, this.yaw, this.pitch, this.physDx, this.physDy, this.cartoon) : null;
     const outfitState = { presence: this.outfitPresence, morph: this.morph };
     if (head && owl) drawOwlBase(x, head, "behind", this.outfit);
     if (head && dressed) drawOutfitBehind(x, this.outfit, head, outfitState);
@@ -836,7 +850,9 @@ export class BotEngine {
       x.save();
       x.clip(body);
       const yOffset = Math.sin(this.yaw) * rx * 0.8;
-      x.fillStyle = `rgba(255,120,150,${0.5 * blushVal})`;
+      x.fillStyle = this.cartoon
+        ? `rgba(255,107,138,${0.72 * blushVal})`
+        : `rgba(255,120,150,${0.5 * blushVal})`;
       for (const sd of [-1, 1]) {
         x.beginPath();
         x.ellipse(sd * rx * 0.55 + yOffset, ry * 0.2, R * 0.17, R * 0.1, 0, 0, Math.PI * 2);
@@ -850,6 +866,15 @@ export class BotEngine {
     if (head && dressed) drawOutfitUnderEyes(x, this.outfit, head, outfitState);
     this.drawEyes(x, body, R, rx, ry);
     if (this.morph > 0.05) this.drawMouth(x, body, R);
+    if (this.cartoon) {
+      x.save();
+      x.strokeStyle = CARTOON_INK;
+      x.lineWidth = Math.max(1.35, R * 0.105);
+      x.lineJoin = "round";
+      x.lineCap = "round";
+      x.stroke(body);
+      x.restore();
+    }
 
     if (head && owl) drawOwlBase(x, head, "front", this.outfit);
     if (head && dressed) drawOutfitFront(x, this.outfit, head, outfitState);
@@ -863,13 +888,12 @@ export class BotEngine {
     this.drawParticles(x, R, cx, cy);
   }
 
-  private bodyPath(rx: number, ry: number, R: number): Path2D {
+  private appendBodyLoop(p: Path2D, rx: number, ry: number, R: number, dx = 0, dy = 0) {
     const n = 72;
     const expN = 2.0 / 2.7;
     const tw = R * 1.0;
     const th = R * 0.94;
     const tr = R * 0.42;
-    const p = new Path2D();
     const m = this.morph;
     for (let i = 0; i <= n; i++) {
       const a = (i / n) * Math.PI * 2;
@@ -884,11 +908,26 @@ export class BotEngine {
         px = lerp(px0, rr.x, m);
         py = lerp(py0, rr.y, m);
       }
-      if (i === 0) p.moveTo(px, py);
-      else p.lineTo(px, py);
+      if (i === 0) p.moveTo(px + dx, py + dy);
+      else p.lineTo(px + dx, py + dy);
     }
     p.closePath();
+  }
+
+  private bodyPath(rx: number, ry: number, R: number): Path2D {
+    const p = new Path2D();
+    this.appendBodyLoop(p, rx, ry, R);
     return p;
+  }
+
+  private cartoonBodyFill(pumpkin: number): RGB {
+    let col: RGB = this.bodyColor ? comicBoost(this.bodyColor) : CARTOON_BODY_BASE;
+    if (pumpkin > 0.001) col = mix3(col, CARTOON_PUMPKIN, pumpkin);
+    const effectiveTint = this.tint * (1 - this.morph);
+    if (!this.bodyColor && effectiveTint > 0.01) {
+      col = mix3(col, comicBoost(this.col), 0.58 * effectiveTint);
+    }
+    return col;
   }
 
   /** How much of the pumpkin's orange shows on the body (it comes and goes with the outfit). */
@@ -899,6 +938,33 @@ export class BotEngine {
 
   private drawBody(x: CanvasRenderingContext2D, body: Path2D, R: number, rx: number, ry: number) {
     const pumpkin = this.pumpkinAlpha;
+    if (this.cartoon) {
+      x.fillStyle = rgba(this.cartoonBodyFill(pumpkin), 1);
+      x.fill(body);
+      x.save();
+      x.clip(body);
+      // Hard-edged comic cel-shadow crescent on lower-left.
+      const shadowCut = new Path2D();
+      shadowCut.rect(-rx * 2, -ry * 2, rx * 4, ry * 4);
+      this.appendBodyLoop(shadowCut, rx, ry, R, rx * 0.14, -ry * 0.16);
+      x.save();
+      x.clip(shadowCut, "evenodd");
+      x.fillStyle = "rgba(24,18,42,0.16)";
+      x.fill(body);
+      x.restore();
+      if (R >= 7) {
+        x.save();
+        x.translate(rx * 0.42, -ry * 0.44);
+        x.rotate(0.55);
+        x.fillStyle = "rgba(255,255,255,0.78)";
+        x.beginPath();
+        x.ellipse(0, 0, R * 0.19, R * 0.1, 0, 0, Math.PI * 2);
+        x.fill();
+        x.restore();
+      }
+      x.restore();
+      return;
+    }
     if (this.bodyColor) {
       // Mini bots: flat solid fill — no gradient, no reflection, no highlight
       x.fillStyle = rgba(this.bodyColor, 1);
@@ -960,7 +1026,7 @@ export class BotEngine {
 
     x.save();
     x.clip(body);
-    const ink = this.isMini ? MINI_INK : INK;
+    const ink = this.cartoon ? CARTOON_INK : this.isMini ? MINI_INK : INK;
     x.fillStyle = ink;
     x.strokeStyle = ink;
 
@@ -1002,12 +1068,26 @@ export class BotEngine {
         const hh = Math.max(h * this.open, w * 0.3);
         roundRectPath(x, -w / 2, -hh / 2, w, hh, Math.min(w / 2, hh / 2));
         x.fill();
+        if (this.cartoon && w >= 2.2 && this.open > 0.45) {
+          x.fillStyle = "#FFFFFF";
+          x.beginPath();
+          x.arc(-w * 0.16, -hh * 0.2, Math.max(0.8, w * 0.16), 0, Math.PI * 2);
+          x.fill();
+          x.fillStyle = ink;
+        }
         break;
       }
       case "dot":
         x.beginPath();
         x.arc(0, 0, w * 0.45, 0, Math.PI * 2);
         x.fill();
+        if (this.cartoon && w >= 2.2) {
+          x.fillStyle = "#FFFFFF";
+          x.beginPath();
+          x.arc(-w * 0.14, -w * 0.14, Math.max(0.8, w * 0.15), 0, Math.PI * 2);
+          x.fill();
+          x.fillStyle = ink;
+        }
         break;
       case "line":
         x.rotate(-sd * 0.2);
@@ -1051,6 +1131,11 @@ export class BotEngine {
         x.fillStyle = "#FF4D6D";
         heartPath(x, w * 1.2);
         x.fill();
+        if (this.cartoon) {
+          x.lineWidth = Math.max(0.8, w * 0.16);
+          x.strokeStyle = CARTOON_INK;
+          x.stroke();
+        }
         x.fillStyle = ink;
         break;
       case "star":
@@ -1058,6 +1143,11 @@ export class BotEngine {
         x.rotate(t * 1.5 * sd);
         starPath(x, w * 1.05, w * 0.46);
         x.fill();
+        if (this.cartoon) {
+          x.lineWidth = Math.max(0.8, w * 0.16);
+          x.strokeStyle = CARTOON_INK;
+          x.stroke();
+        }
         x.fillStyle = ink;
         break;
       case "tired":
@@ -1071,6 +1161,13 @@ export class BotEngine {
           const hh = Math.max(h * this.open, w * 0.3);
           roundRectPath(x, -w / 2, -hh / 2, w, hh, Math.min(w / 2, hh / 2));
           x.fill();
+          if (this.cartoon && w >= 2.2 && this.open > 0.45) {
+            x.fillStyle = "#FFFFFF";
+            x.beginPath();
+            x.arc(-w * 0.16, -hh * 0.2, Math.max(0.8, w * 0.16), 0, Math.PI * 2);
+            x.fill();
+            x.fillStyle = ink;
+          }
         } else {
           x.lineWidth = w * 0.5;
           x.lineCap = "round";
@@ -1092,6 +1189,13 @@ export class BotEngine {
         x.quadraticCurveTo(-w / 2, hh / 2, -w / 2, hh / 2 - cr);
         x.closePath();
         x.fill();
+        if (this.cartoon && w >= 2.2 && this.open > 0.45) {
+          x.fillStyle = "#FFFFFF";
+          x.beginPath();
+          x.arc(-w * 0.16, -hh * 0.2, Math.max(0.8, w * 0.16), 0, Math.PI * 2);
+          x.fill();
+          x.fillStyle = ink;
+        }
         break;
       }
     }
@@ -1188,21 +1292,29 @@ export class BotEngine {
       x.save();
       x.translate(worldX, worldY);
       if (handRot !== 0) x.rotate(handRot);
-      const g = x.createLinearGradient(hew * 0.7, -heh * 0.85, -hew * 0.8, heh * 0.9);
-      if (this.bodyColor) {
-        g.addColorStop(0, rgba(mix3(this.bodyColor, [1, 1, 1], 0.35)));
-        g.addColorStop(1, rgba(this.bodyColor));
-      } else {
-        g.addColorStop(0, rgba(BASE_TOP));
-        g.addColorStop(1, rgba(BASE_BOTTOM));
-      }
       x.beginPath();
       x.ellipse(0, 0, hew, heh, 0, 0, Math.PI * 2);
-      x.fillStyle = g;
-      x.fill();
-      x.strokeStyle = "rgba(0,0,0,0.08)";
-      x.lineWidth = 1;
-      x.stroke();
+      if (this.cartoon) {
+        x.fillStyle = rgba(this.cartoonBodyFill(this.pumpkinAlpha), 1);
+        x.fill();
+        x.strokeStyle = CARTOON_INK;
+        x.lineWidth = Math.max(1.3, R * 0.1);
+        x.stroke();
+      } else {
+        const g = x.createLinearGradient(hew * 0.7, -heh * 0.85, -hew * 0.8, heh * 0.9);
+        if (this.bodyColor) {
+          g.addColorStop(0, rgba(mix3(this.bodyColor, [1, 1, 1], 0.35)));
+          g.addColorStop(1, rgba(this.bodyColor));
+        } else {
+          g.addColorStop(0, rgba(BASE_TOP));
+          g.addColorStop(1, rgba(BASE_BOTTOM));
+        }
+        x.fillStyle = g;
+        x.fill();
+        x.strokeStyle = "rgba(0,0,0,0.08)";
+        x.lineWidth = 1;
+        x.stroke();
+      }
       x.restore();
     }
   }
@@ -1216,15 +1328,16 @@ export class BotEngine {
     x.save();
     x.translate(bx, by);
     x.scale(bs, bs);
-    const col = rgba(badge.color);
+    const col = rgba(this.cartoon ? comicBoost(badge.color) : badge.color);
+    const outline = this.cartoon ? CARTOON_INK : "#000";
 
     if (badge.kind === "dots") {
       if (this.isMini) {
         const phase = (t * 2.4) % 1;
         const dotR = R * 0.22 * (1 + 0.25 * Math.sin(phase * Math.PI * 2));
-        x.fillStyle = "#000";
+        x.fillStyle = outline;
         x.beginPath();
-        x.arc(0, 0, R * 0.2, 0, Math.PI * 2);
+        x.arc(0, 0, this.cartoon ? R * 0.24 : R * 0.2, 0, Math.PI * 2);
         x.fill();
         x.fillStyle = col;
         x.beginPath();
@@ -1236,6 +1349,11 @@ export class BotEngine {
         roundRectPath(x, -pw / 2, -ph / 2, pw, ph, ph / 2);
         x.fillStyle = col;
         x.fill();
+        if (this.cartoon) {
+          x.strokeStyle = CARTOON_INK;
+          x.lineWidth = Math.max(1.2, R * 0.08);
+          x.stroke();
+        }
         for (let i = 0; i < 3; i++) {
           const phase = (((t * 2.4 - i * 0.22) % 1) + 1) % 1;
           const dotR = R * 0.055 * (1 + 0.4 * Math.max(0, Math.sin(phase * Math.PI * 2)));
@@ -1247,7 +1365,7 @@ export class BotEngine {
       }
     } else if (badge.kind === "arrow") {
       // The "!" badge's ring and disc, with a white up-arrow: a new Coucou is out.
-      x.fillStyle = "#000";
+      x.fillStyle = outline;
       x.beginPath();
       x.arc(0, 0, R * 0.3, 0, Math.PI * 2);
       x.fill();
@@ -1270,7 +1388,7 @@ export class BotEngine {
         x.stroke();
       }
     } else if (badge.kind === "bang" || badge.kind === "question") {
-      x.fillStyle = "#000";
+      x.fillStyle = outline;
       x.beginPath();
       x.arc(0, 0, R * 0.3, 0, Math.PI * 2);
       x.fill();
@@ -1286,7 +1404,7 @@ export class BotEngine {
         x.fillText(badge.kind === "bang" ? "!" : "?", 0, R * 0.02);
       }
     } else {
-      x.fillStyle = "#000";
+      x.fillStyle = outline;
       x.beginPath();
       x.arc(0, 0, R * 0.2, 0, Math.PI * 2);
       x.fill();
@@ -1316,18 +1434,36 @@ export class BotEngine {
           x.fillStyle = "#FF4D6D";
           heartPath(x, sz);
           x.fill();
+          if (this.cartoon) {
+            x.strokeStyle = CARTOON_INK;
+            x.lineWidth = Math.max(1, sz * 0.22);
+            x.lineJoin = "round";
+            x.stroke();
+          }
           break;
         case "star":
           x.rotate(p.rot + p.age * 2);
           x.fillStyle = "#F7B32B";
           starPath(x, sz, sz * 0.45);
           x.fill();
+          if (this.cartoon) {
+            x.strokeStyle = CARTOON_INK;
+            x.lineWidth = Math.max(1, sz * 0.22);
+            x.lineJoin = "round";
+            x.stroke();
+          }
           break;
         case "spark":
           x.rotate(p.rot);
-          x.fillStyle = "#fff";
+          x.fillStyle = this.cartoon ? "#FFE066" : "#fff";
           starPath(x, sz * 0.8, sz * 0.18);
           x.fill();
+          if (this.cartoon) {
+            x.strokeStyle = CARTOON_INK;
+            x.lineWidth = Math.max(0.9, sz * 0.18);
+            x.lineJoin = "round";
+            x.stroke();
+          }
           break;
         case "sweat":
           x.fillStyle = "#7CC7FF";
@@ -1336,12 +1472,26 @@ export class BotEngine {
           x.quadraticCurveTo(sz * 0.8, sz * 0.2, 0, sz * 0.6);
           x.quadraticCurveTo(-sz * 0.8, sz * 0.2, 0, -sz);
           x.fill();
+          if (this.cartoon) {
+            x.strokeStyle = CARTOON_INK;
+            x.lineWidth = Math.max(1, sz * 0.22);
+            x.lineJoin = "round";
+            x.stroke();
+          }
           break;
         case "z":
-          x.fillStyle = "rgb(209,219,235)";
-          x.font = `700 ${sz * 1.9}px ${FONT}`;
+          x.font = `${this.cartoon ? 900 : 700} ${sz * 1.9}px ${FONT}`;
           x.textAlign = "center";
           x.textBaseline = "middle";
+          if (this.cartoon) {
+            x.strokeStyle = CARTOON_INK;
+            x.lineWidth = Math.max(1.2, sz * 0.32);
+            x.lineJoin = "round";
+            x.strokeText("z", 0, 0);
+            x.fillStyle = "#FFF9E6";
+          } else {
+            x.fillStyle = "rgb(209,219,235)";
+          }
           x.fillText("z", 0, 0);
           break;
       }

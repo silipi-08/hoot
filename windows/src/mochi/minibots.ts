@@ -47,6 +47,7 @@ export function createMiniBot(task: AgentTask, bodySize: number, dancing?: () =>
 
   const engine = new BotEngine();
   engine.isMini = true;
+  engine.cartoon = State.settings.islandTheme === "cartoon";
   engine.bodyColor = hexToRGB(task.color);
   engine.setState(task.state, true);
   engine.setOutfit(miniOutfit(task.id), false);
@@ -73,7 +74,9 @@ export function pruneMiniBots() {
 }
 
 export function syncMiniBotStates(tasks: AgentTask[]) {
+  const cartoon = State.settings.islandTheme === "cartoon";
   for (const mb of live.values()) {
+    mb.engine.cartoon = cartoon;
     const task = tasks.find((t) => t.id === mb.taskId);
     if (!task) continue;
     mb.engine.setState(task.state);
@@ -84,9 +87,11 @@ export function syncMiniBotStates(tasks: AgentTask[]) {
 
 export function tickMiniBots(dt: number) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cartoon = State.settings.islandTheme === "cartoon";
   for (const mb of live.values()) {
     const ctx = mb.canvas.getContext("2d");
     if (!ctx) continue;
+    mb.engine.cartoon = cartoon;
     mb.engine.setDancing(mb.dancing?.() ?? false);
     mb.engine.update(dt);
     // Sized at creation: the island may have moved to a monitor of another scale.

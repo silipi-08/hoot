@@ -79,8 +79,14 @@ pub struct Settings {
     pub island_background: String,
     pub island_opacity: f64,
     pub island_acrylic: bool,
+    /// Local change: the island's theme ("classic" | "cartoon").
+    pub island_theme: String,
     /// Local change: hide the island while a full-screen app (a game) has its display (fullscreen.rs).
     pub hide_over_fullscreen: bool,
+    /// Local change: how many saved chats the chat's History list shows (2–5,
+    /// 3 by default); the island grows to fit them. Kept as it comes;
+    /// src/core/layout.ts historyRows() clamps it.
+    pub chat_history_rows: f64,
     /// A colour of the user's own for a pill's Mochi, by pill ID ("#RRGGBB"),
     /// picked in Settings → Active pills. Empty means the catalog's colours.
     /// Kept as it comes, like `mochi_outfit`: src/core/pill-colors.ts reads
@@ -134,6 +140,8 @@ pub struct Settings {
     /// the screen wakes it). Kept as it comes, like `mochi_outfit`: the island
     /// reads what it doesn't know as "mochi".
     pub closed_island: String,
+    /// Animate line transitions when the closed island shows synced lyrics.
+    pub closed_lyrics_animated: bool,
     /// Settings → Agents → Antigravity → Approve commands from the notch: a shell command
     /// none of Antigravity's rules covers waits for Allow / Deny on the island
     /// (agy_approvals.rs). Off by default; owned by the Rust side like `phone_link`, so
@@ -201,7 +209,9 @@ impl Default for Settings {
             island_background: "black".into(),
             island_opacity: 100.0,
             island_acrylic: false,
+            island_theme: "classic".into(),
             hide_over_fullscreen: true,
+            chat_history_rows: 3.0,
             pill_colors: BTreeMap::new(),
             language: String::new(),
             desktop_mochi: DesktopMochiPref::default(),
@@ -219,6 +229,7 @@ impl Default for Settings {
             phone_relay_url: String::new(),
             show_clock: false,
             closed_island: "mochi".into(),
+            closed_lyrics_animated: true,
             agy_approvals_enabled: false,
         }
     }
@@ -513,7 +524,9 @@ mod tests {
   "islandBackground": "accent",
   "islandOpacity": 66.0,
   "islandAcrylic": true,
+  "islandTheme": "cartoon",
   "hideOverFullscreen": false,
+  "chatHistoryRows": 5.0,
   "pillColors": { "integration_claude": "#2DD4BF" },
   "language": "pt-BR",
   "desktopMochi": { "onDesktop": true, "spot": { "x": 1500.5, "y": -300.0, "space": "screen" } },
@@ -531,6 +544,7 @@ mod tests {
   "phoneRelayUrl": "wss://relay.example.workers.dev",
   "showClock": true,
   "closedIsland": "music",
+  "closedLyricsAnimated": false,
   "agyApprovalsEnabled": true
 }"##;
 
@@ -1054,7 +1068,9 @@ mod tests {
                 "islandBackground",
                 "islandOpacity",
                 "islandAcrylic",
+                "islandTheme",
                 "hideOverFullscreen",
+                "chatHistoryRows",
                 "pillColors",
                 "language",
                 "desktopMochi",
@@ -1072,6 +1088,7 @@ mod tests {
                 "phoneRelayUrl",
                 "showClock",
                 "closedIsland",
+                "closedLyricsAnimated",
                 "agyApprovalsEnabled",
             ]
         );
@@ -1132,5 +1149,13 @@ mod tests {
         let loaded = load_from(&file);
         assert!(loaded.sound_volume >= 0.0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_from_before_closed_lyrics_animated_keeps_animation_on() {
+        assert!(Settings::default().closed_lyrics_animated);
+        assert!(parse(&custom_with("closedLyricsAnimated", None)).unwrap().closed_lyrics_animated);
+        assert!(!parse(&custom_with("closedLyricsAnimated", Some(json!(false)))).unwrap().closed_lyrics_animated);
+        assert!(parse(&custom_with("closedLyricsAnimated", Some(json!("yes")))).unwrap().closed_lyrics_animated);
     }
 }

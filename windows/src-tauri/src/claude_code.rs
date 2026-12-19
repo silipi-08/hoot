@@ -160,11 +160,14 @@ fn args(request: &Request<'_>) -> Vec<OsString> {
 /// A saved session in the user's folder: their settings decide tools and
 /// permissions, Claude Code's own prompt stays and Mochi's is added to it.
 fn home_args(request: &Request<'_>) -> Vec<OsString> {
-    let mut out: Vec<OsString> =
-        ["-p", "--output-format", "json", "--model", request.model, "--append-system-prompt", request.system]
-            .iter()
-            .map(OsString::from)
-            .collect();
+    let mut out: Vec<OsString> = ["-p", "--output-format", "json", "--model", request.model]
+        .iter()
+        .map(OsString::from)
+        .collect();
+    if !request.system.is_empty() {
+        out.push("--append-system-prompt".into());
+        out.push(request.system.into());
+    }
     if let Some(id) = request.resume {
         out.push("--resume".into());
         out.push(id.into());

@@ -1,7 +1,7 @@
 // Local change: the island's look (src/core/look.ts) and the per-pill outfits.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { islandLook, islandOpacity, luminance, parseHex } from "../src/core/look.ts";
+import { islandLook, islandOpacity, islandTheme, luminance, parseHex } from "../src/core/look.ts";
 import { pillOutfit, OUTFIT_SELECTIONS } from "../src/mochi/wardrobe.ts";
 import { brand } from "../src/i18n/i18n.ts";
 
@@ -60,4 +60,35 @@ test("each pill's Mochi has its own outfit; the main one keeps mochiOutfit", () 
   assert.equal(pillOutfit(s, "other", "main"), "none");
   assert.equal(pillOutfit({ mochiOutfit: "x" }, "main", "main"), "auto");
   for (const animal of ["owl", "cat", "fox", "panda", "bear"]) assert.ok(OUTFIT_SELECTIONS.includes(animal));
+});
+
+test("cartoon theme uses ivory day on dark accents and anthracite night on bright accents", () => {
+  const day = islandLook({ islandTheme: "cartoon", islandBackground: "accent", islandAcrylic: true }, "#123456");
+  assert.equal(day.theme, "cartoon");
+  assert.equal(day.cartoonTone, "light");
+  assert.equal(day.background, "#FFFDF2");
+  assert.equal(day.light, true);
+  assert.equal(day.acrylic, false);
+  assert.equal(day.tint, "#FFFDF2");
+  assert.equal(day.surfaces, null);
+
+  const dayUnset = islandLook({ islandTheme: "cartoon" }, null);
+  assert.equal(dayUnset.cartoonTone, "light");
+  assert.equal(dayUnset.background, "#FFFDF2");
+  assert.equal(dayUnset.light, true);
+
+  for (const bright of ["#F5D76E", "#FFFFFF", "#BAE6FD"]) {
+    const night = islandLook({ islandTheme: "cartoon", islandAcrylic: true }, bright);
+    assert.equal(night.theme, "cartoon");
+    assert.equal(night.cartoonTone, "dark");
+    assert.equal(night.background, "#23252D");
+    assert.equal(night.light, false);
+    assert.equal(night.acrylic, false);
+    assert.equal(night.tint, "#23252D");
+    assert.equal(night.surfaces, null);
+  }
+
+  assert.equal(islandLook({}, "#FFFFFF").cartoonTone, null);
+  assert.equal(islandTheme({}), "classic");
+  assert.equal(islandTheme({ islandTheme: "cartoon" }), "cartoon");
 });

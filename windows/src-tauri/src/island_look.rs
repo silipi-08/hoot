@@ -111,6 +111,17 @@ pub fn set_suspended(win: &WebviewWindow, suspended: bool) {
     update(win);
 }
 
+pub fn is_suspended() -> bool {
+    SUSPENDED.load(Ordering::Relaxed)
+}
+
+/// Re-applies the backdrop behind the island when acrylic is enabled and not suspended.
+pub fn restack(win: &WebviewWindow) {
+    if ACRYLIC.load(Ordering::Relaxed) && !SUSPENDED.load(Ordering::Relaxed) {
+        update(win);
+    }
+}
+
 /// The closed island's size (CSS pixels) while the window is shrunk to it, else None.
 static CLOSED: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
@@ -164,9 +175,10 @@ mod backdrop {
     use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
     use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, HTTRANSPARENT, MA_NOACTIVATEANDEAT, RegisterClassW, SetWindowPos,
-        ShowWindow, SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_MOUSEACTIVATE, WM_NCHITTEST, WNDCLASSW,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, HTTRANSPARENT, HWND_TOPMOST, MA_NOACTIVATEANDEAT,
+        RegisterClassW, SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_HIDE, WM_MOUSEACTIVATE, WM_NCHITTEST, WNDCLASSW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
     };
 
     static BACKDROP: AtomicIsize = AtomicIsize::new(0);
@@ -233,7 +245,17 @@ mod backdrop {
             accent_blur(hwnd, tint);
         }
         unsafe {
-            let _ = SetWindowPos(hwnd, Some(HWND(island as *mut c_void)), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let island_hwnd = HWND(island as *mut c_void);
+            let _ = SetWindowPos(
+                island_hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            let _ = SetWindowPos(hwnd, Some(island_hwnd), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
     }
 

@@ -9,9 +9,9 @@
 
 import { dominantPct, planColor, type PlanUsage } from "./plan";
 
-export type ClosedIsland = "mochi" | "time" | "datetime" | "claude" | "music" | "empty" | "hidden";
+export type ClosedIsland = "mochi" | "time" | "datetime" | "claude" | "music" | "lyrics" | "empty" | "hidden";
 
-export const CLOSED_ISLANDS: readonly ClosedIsland[] = ["mochi", "time", "datetime", "claude", "music", "empty", "hidden"];
+export const CLOSED_ISLANDS: readonly ClosedIsland[] = ["mochi", "time", "datetime", "claude", "music", "lyrics", "empty", "hidden"];
 
 /** A value this build doesn't know (written by a newer one) reads as the default. */
 export function closedIsland(value: unknown): ClosedIsland {
@@ -26,6 +26,9 @@ export const CLOSED_MIN_W = 80;
 export const CLOSED_BOT_D = 18;
 /** Widest: a long song title is cut, the island doesn't run across the screen. */
 export const CLOSED_MAX_W = 280;
+/** Fixed width and taller height when showing live lyrics so lines don't resize the acrylic backdrop. */
+export const CLOSED_LYRICS_W = 360;
+export const CLOSED_LYRICS_H = 30;
 /** Room on each side of the text. */
 export const CLOSED_PAD = 16;
 
@@ -37,6 +40,23 @@ export interface ClosedContent {
   note: boolean;
 }
 
+export interface LyricLine {
+  time: number;
+  text: string;
+}
+
+/** Returns the active lyric line for `positionSec` (0.25s lead for visual sync). */
+export function activeLyricLine(lines: readonly LyricLine[], positionSec: number): string | null {
+  if (!lines.length || !Number.isFinite(positionSec)) return null;
+  let found: string | null = null;
+  const t = positionSec + 0.25;
+  for (const line of lines) {
+    if (line.time <= t) found = line.text;
+    else break;
+  }
+  return found;
+}
+
 export interface ClosedInputs {
   now: Date;
   /** The interface's language, for the date and the time. */
@@ -44,6 +64,8 @@ export interface ClosedInputs {
   planUsage: PlanUsage | null;
   /** The song playing, if one plays on a declared music pill. */
   music: { title: string; artist: string } | null;
+  /** Current synced lyric line, if any. */
+  lyricLine?: string | null;
 }
 
 function time(now: Date, locale?: string): string {
@@ -79,7 +101,19 @@ export function closedContent(style: ClosedIsland, input: ClosedInputs): ClosedC
       if (!m || !m.title) return plain(time(input.now, input.locale));
       return { text: m.artist ? `${m.title} · ${m.artist}` : m.title, dot: null, note: true };
     }
+    case "lyrics": {
+      const m = input.music;
+      if (!m || !m.title) return plain(time(input.now, input.locale));
+      const lyric = input.lyricLine?.trim();
+      if (lyric) return { text: lyric, dot: null, note: true };
+      return { text: m.artist ? `${m.title} · ${m.artist}` : m.title, dot: null, note: true };
+    }
   }
+}
+
+/** The closed island's height for `style` while `playing` is active. */
+export function closedHeight(style: ClosedIsland, playing: boolean): number {
+  return style === "lyrics" && playing ? CLOSED_LYRICS_H : CLOSED_H;
 }
 
 /** The closed island's width for a text `textWidth` px wide (0 for none). */

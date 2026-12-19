@@ -12,7 +12,8 @@ import {
 } from "../core/shortcuts";
 import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import { closedIsland } from "../core/closed";
-import { ISLAND_OPACITIES, islandOpacity } from "../core/look";
+import { ISLAND_OPACITIES, islandOpacity, islandTheme } from "../core/look";
+import { HISTORY_ROWS, historyRows } from "../core/layout";
 import type { UpdateStatus } from "../core/update";
 import { SOUND_NAMES } from "../core/sound";
 import {
@@ -1134,12 +1135,26 @@ function generalSection(): HTMLElement {
     h("option", { value: "datetime", text: t("The date and the time") }),
     h("option", { value: "claude", text: t("Claude usage") }),
     h("option", { value: "music", text: t("What's playing") }),
+    h("option", { value: "lyrics", text: t("Lyrics") }),
     h("option", { value: "empty", text: t("Nothing, just the island") }),
     h("option", { value: "hidden", text: t("Hide the island") }),
   );
+  const lyricsAnim = toggle(settings.closedLyricsAnimated !== false, (v) => {
+    settings.closedLyricsAnimated = v;
+    void save();
+  });
+  const lyricsAnimRow = h("div", { class: "row" }, h("label", { text: t("Animate lyrics") }), lyricsAnim);
+  const lyricsAnimHint = h("div", { class: "hint", text: t("Smooth vertical transition between lines in the closed island.") });
+  const syncLyricsAnimRow = () => {
+    const on = closedIsland(settings.closedIsland) === "lyrics";
+    lyricsAnimRow.style.display = on ? "" : "none";
+    lyricsAnimHint.style.display = on ? "" : "none";
+  };
   closed.value = closedIsland(settings.closedIsland);
+  syncLyricsAnimRow();
   closed.addEventListener("change", () => {
     settings.closedIsland = closed.value;
+    syncLyricsAnimRow();
     void save();
   });
 
@@ -1169,7 +1184,13 @@ function generalSection(): HTMLElement {
     void save();
   });
 
-  // Local change: the island's look (core/look.ts).
+  // Local change: the island's theme and look (core/look.ts).
+  const themeSel = h("select", {}) as HTMLSelectElement;
+  themeSel.append(
+    h("option", { value: "classic", text: t("Classic") }),
+    h("option", { value: "cartoon", text: t("Cartoon") }),
+  );
+  themeSel.value = islandTheme(settings);
   const background = h("select", {}) as HTMLSelectElement;
   background.append(
     h("option", { value: "black", text: t("Black") }),
@@ -1187,7 +1208,26 @@ function generalSection(): HTMLElement {
     settings.islandOpacity = Number(opacity.value);
     void save();
   });
-  const acrylic = toggle(settings.islandAcrylic === true, (v) => { settings.islandAcrylic = v; void save(); });
+  const historyRowsSel = h("select", {}) as HTMLSelectElement;
+  for (const n of HISTORY_ROWS) historyRowsSel.append(h("option", { value: String(n), text: String(n) }));
+  historyRowsSel.value = String(historyRows(settings));
+  historyRowsSel.addEventListener("change", () => {
+    settings.chatHistoryRows = Number(historyRowsSel.value);
+    void save();
+  });
+  const acrylic = toggle(settings.islandAcrylic === true, (v) => { settings.islandAcrylic = v; void save(); }) as HTMLButtonElement;
+  const syncThemeLocks = () => {
+    const isCartoon = islandTheme(settings) === "cartoon";
+    background.disabled = isCartoon;
+    opacity.disabled = isCartoon;
+    acrylic.disabled = isCartoon;
+  };
+  syncThemeLocks();
+  themeSel.addEventListener("change", () => {
+    settings.islandTheme = themeSel.value;
+    syncThemeLocks();
+    void save();
+  });
   const overFullscreen = toggle(settings.hideOverFullscreen !== false, (v) => {
     settings.hideOverFullscreen = v;
     void save();
@@ -1202,8 +1242,14 @@ function generalSection(): HTMLElement {
     setSwitch(autostart, settings.autostart);
     setSwitch(acrylic, settings.islandAcrylic === true);
     setSwitch(overFullscreen, settings.hideOverFullscreen !== false);
+    closed.value = closedIsland(settings.closedIsland);
+    setSwitch(lyricsAnim, settings.closedLyricsAnimated !== false);
+    syncLyricsAnimRow();
+    themeSel.value = islandTheme(settings);
     background.value = settings.islandBackground === "accent" ? "accent" : "black";
     opacity.value = String(islandOpacity(settings));
+    historyRowsSel.value = String(historyRows(settings));
+    syncThemeLocks();
     // A field being edited keeps what is in it; it catches up when it is left.
     if (document.activeElement !== volume) volume.value = String(settings.soundVolume);
     if (document.activeElement !== autoClose) {
@@ -1243,7 +1289,11 @@ function generalSection(): HTMLElement {
       h("label", { text: t("Closed island shows") }),
       closed,
     ),
+    lyricsAnimRow,
+    lyricsAnimHint,
     h("div", { class: "hint", text: t("A PC has no notch: once closed, a small island stays at the top of the screen. Hover it to bring Coucou back. Hidden, move the pointer to the very top of the screen.") }),
+    h("div", { class: "row" }, h("label", { text: t("Island theme") }), themeSel),
+    h("div", { class: "hint", text: t("Cartoon gives the whole island a warm comic look with crisp borders.") }),
     h("div", { class: "row" }, h("label", { text: t("Island color") }), background),
     h("div", { class: "hint", text: t("With the Windows accent color the island follows it, also when Windows takes it from the wallpaper. On a light color its text turns dark.") }),
     h("div", { class: "row" }, h("label", { text: t("Island opacity") }), opacity),
@@ -1251,6 +1301,8 @@ function generalSection(): HTMLElement {
     h("div", { class: "hint", text: t("Blurs what is behind the island, as Windows does. Shows best below 100 % opacity.") }),
     h("div", { class: "row" }, h("label", { text: t("Hide over full-screen apps") }), overFullscreen),
     h("div", { class: "hint", text: t("While a game or another full-screen app fills the island's display, the island steps aside: it costs no frames and the pointer can't wake it. It comes back when the app closes.") }),
+    h("div", { class: "row" }, h("label", { text: t("Chat history rows") }), historyRowsSel),
+    h("div", { class: "hint", text: t("How big the chat gets: the History list shows this many saved chats, and a conversation gets at least as much room to read answers.") }),
     h("div", { class: "row" },
       h("label", { text: t("Auto-close") }),
       autoClose,

@@ -178,8 +178,23 @@ export function refreshAgyPlanUsage(maxAgeMs = PLAN_CLICK_STALE_MS): void {
     .then((result) => {
       if (!result || typeof result !== "object") return;
       const raw = result as { quota?: unknown; plan_tier?: unknown };
-      const usage = parseAgyPlan(raw.quota, raw.plan_tier);
-      if (usage) setAgyPlanUsage(usage);
+      const usage = parseAgyPlan(raw.quota, raw.plan_tier ?? State.agyPlanUsage?.planTier);
+      if (usage) {
+        const now = Date.now();
+        const existingWeekly = (State.agyPlanUsage?.buckets ?? []).filter(
+          (b) => b.weekly && b.window.resetsAt > now && !usage.buckets?.some((nb) => nb.key === b.key),
+        );
+        if (existingWeekly.length > 0) {
+          usage.buckets = [...(usage.buckets ?? []), ...existingWeekly];
+          if (!usage.sevenDay) {
+            usage.sevenDay = existingWeekly.reduce(
+              (best, b) => (b.window.usedPct > best.window.usedPct ? b : best),
+              existingWeekly[0],
+            ).window;
+          }
+        }
+        setAgyPlanUsage(usage);
+      }
     })
     .finally(() => {
       agyInFlight = false;

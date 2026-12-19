@@ -5,6 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { CockpitDiskSession } from "./cockpit";
 import type { Settings } from "./state";
 import type { RecapHistory, RecapPrefs } from "../recap/summary";
 import type { SpotifyState } from "./spotify";
@@ -271,6 +272,17 @@ export const Bridge = {
   /** The Claude desktop app, for the Claude Desktop pill (Windows only). */
   openClaudeDesktop: () => call<boolean>("open_claude_desktop"),
 
+  /** Brings the Antigravity desktop window forward or starts it (Windows only). */
+  openAntigravityDesktop: () => call<boolean>("open_antigravity_desktop"),
+
+  /** Opens a Cockpit row directly inside its conversation (deep link, live window or `--resume`). */
+  openCockpitSession: (
+    sourceKind: string,
+    sessionId: string | null,
+    bridgeSessionId: string | null,
+    cwd: string | null,
+  ) => call<boolean>("open_cockpit_session", { sourceKind, sessionId, bridgeSessionId, cwd }),
+
   /**
    * A new Claude Code session: the user's terminal in `folder`, running
    * Claude Code with the prompt (src-tauri/src/launch.rs). False when it couldn't.
@@ -424,6 +436,12 @@ export const Bridge = {
   /** Opens a saved session in the chat and returns its turns; `fork` continues it in a copy. */
   chatOpenSession: (id: string, fork: boolean) =>
     callOrThrow<{ role: "user" | "assistant"; content: string }[]>("chat_open_session", { id, fork }),
+  /** All saved Claude Code sessions across every project within `hours` (default 48). */
+  recentSessions: async (hours = 48): Promise<CockpitDiskSession[]> =>
+    (await call<CockpitDiskSession[]>("recent_sessions", { hours })) ?? [],
+  /** Sends a quick reply directly to a saved Claude Code or Antigravity CLI session via `--resume`. */
+  cockpitReply: (sessionId: string, cwd: string | null, message: string, fork = false, source?: string) =>
+    callOrThrow<string>("cockpit_reply", { sessionId, cwd, message, fork, source }),
   /**
    * The models a provider offers, for the picker in the chat view. Rust asks
    * the provider only when it has a key (or a server address).
@@ -513,6 +531,9 @@ export const Bridge = {
   spotifyOpen: () => call<boolean>("spotify_open"),
   /** Whether there is a Spotify to launch (Settings). */
   spotifyInstalled: () => call<boolean>("spotify_installed"),
+  /** Fetches synced LRC lyrics for the current track from LRCLIB (lyrics.rs). */
+  spotifyLyrics: (title: string, artist: string, album: string, duration: number) =>
+    call<{ time: number; text: string }[]>("spotify_lyrics", { title, artist, album, duration }),
 
   // ── WhatsApp (src-tauri/src/whatsapp) ─────────────────────────────────────
   /** The island's copy, asked once at start (then the "whatsapp" event). Island only. */
